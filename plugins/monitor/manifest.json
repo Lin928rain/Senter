@@ -1,0 +1,305 @@
+{
+  "apiVersion": 1,
+  "id": "personal.monitor",
+  "name": "系统监控",
+  "version": "1.0.1",
+  "description": "查看本机处理器、内存和运行时间，持续高负载时发出提醒。",
+  "icon": "chart",
+  "permissions": [
+    "system"
+  ],
+  "contributes": {
+    "events": [
+      { "id": "cpu-high", "title": "处理器持续高负载" },
+      { "id": "memory-high", "title": "内存持续高负载" }
+    ],
+    "pages": [
+      {
+        "id": "overview",
+        "title": "系统监控",
+        "navigation": true,
+        "resource": "history"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "trend",
+        "title": "系统负载",
+        "description": "处理器与内存实时曲线。",
+        "size": [
+          9,
+          6
+        ],
+        "minSize": [
+          6,
+          4
+        ],
+        "resource": "history",
+        "config": [
+          {
+            "id": "window",
+            "title": "时间范围",
+            "type": "choice",
+            "default": "300",
+            "choices": [
+              {
+                "value": "60",
+                "label": "1 分钟"
+              },
+              {
+                "value": "300",
+                "label": "5 分钟"
+              },
+              {
+                "value": "900",
+                "label": "15 分钟"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "settings": [
+      {
+        "id": "window",
+        "title": "默认时间范围",
+        "type": "choice",
+        "default": "300",
+        "choices": [
+          {
+            "value": "60",
+            "label": "1 分钟"
+          },
+          {
+            "value": "300",
+            "label": "5 分钟"
+          },
+          {
+            "value": "900",
+            "label": "15 分钟"
+          }
+        ]
+      },
+      {
+        "id": "cpu",
+        "title": "处理器告警阈值",
+        "type": "choice",
+        "default": "80",
+        "choices": [
+          {
+            "value": "80",
+            "label": "80%"
+          },
+          {
+            "value": "90",
+            "label": "90%"
+          },
+          {
+            "value": "95",
+            "label": "95%"
+          },
+          {
+            "value": "off",
+            "label": "关闭"
+          }
+        ]
+      },
+      {
+        "id": "memory",
+        "title": "内存告警阈值",
+        "type": "choice",
+        "default": "80",
+        "choices": [
+          {
+            "value": "80",
+            "label": "80%"
+          },
+          {
+            "value": "90",
+            "label": "90%"
+          },
+          {
+            "value": "95",
+            "label": "95%"
+          },
+          {
+            "value": "off",
+            "label": "关闭"
+          }
+        ]
+      }
+    ],
+    "jobs": [
+      {
+        "id": "sample",
+        "title": "采集本机负载",
+        "intervalSeconds": 2
+      }
+    ],
+    "resources": [
+      {
+        "id": "current",
+        "title": "当前负载",
+        "description": "最近采样。cpu、memory 单位为百分比，uptime 为秒。首帧 CPU 可能为空。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "cpu": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "memory": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "usedBytes": {
+              "type": "number",
+              "minimum": 0
+            },
+            "totalBytes": {
+              "type": "number",
+              "minimum": 0
+            },
+            "uptime": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "at",
+            "cpu",
+            "memory",
+            "usedBytes",
+            "totalBytes",
+            "uptime"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "history",
+        "title": "负载趋势",
+        "description": "按秒数选最近窗口。仅保留本次启用以来最多 15 分钟样本。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "window": {
+              "type": "string",
+              "enum": [
+                "60",
+                "300",
+                "900"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "cores": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "platform": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "window": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "samples": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "cpu": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "memory": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "usedBytes": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "totalBytes": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "uptime": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "at",
+                  "cpu",
+                  "memory",
+                  "usedBytes",
+                  "totalBytes",
+                  "uptime"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 451
+            }
+          },
+          "required": [
+            "model",
+            "cores",
+            "platform",
+            "window",
+            "samples"
+          ],
+          "additionalProperties": false
+        },
+        "example": {
+          "window": "60"
+        }
+      }
+    ]
+  }
+}

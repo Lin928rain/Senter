@@ -1,0 +1,34 @@
+.lab { min-height:100dvh; background:var(--background); height:100dvh }
+.lab-line,.lab-sizes,.lab h1 { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s3) }
+.lab-line { padding:var(--s2) var(--gutter); border-bottom:1px solid var(--line); background:var(--surface) }
+.lab-line h1 { font-weight:600; overflow-wrap:anywhere; min-width:0 }
+.lab-line h1 svg { color:var(--accent) }
+.lab-line small,.lab-sample > small { color:var(--muted); font:var(--sm)/1.5 var(--mono); overflow-wrap:anywhere }
+.lab-line .tools { margin-left:auto }
+.lab-line select.text-input { width:auto; max-width:100% }
+.lab-dimension { display:flex; align-items:center; gap:var(--s2); font-size:var(--sm); white-space:nowrap; color:var(--text) }
+.lab-dimension .text-input { width:5.5rem; font-family:var(--mono) }
+.lab-dimension input[type=range] { accent-color:var(--primary); width:clamp(72px,10vw,192px); min-height:var(--control-height); cursor:ew-resize }
+.lab-sizes { padding:var(--s2) var(--gutter); gap:var(--s1) }
+.lab-sizes button { color:var(--muted); font:var(--sm)/1.5 var(--mono); border-radius:var(--r); padding-inline:var(--s2); min-height:var(--icon-target) }
+.lab-sizes button:hover { background:var(--hover) }
+.lab-line button[aria-pressed=true],.lab-sizes button[aria-pressed=true] { color:var(--accent); background:var(--accent-bg) }
+.lab-stage { flex:1; min-height:0; display:flex; align-items:flex-start; justify-content:safe center; padding:var(--gutter);
+  gap:var(--s6); overflow:auto; background-image:radial-gradient(var(--line) 1px,transparent 1px); background-size:24px 24px }
+.lab-sample { flex:none; min-width:0 }
+.lab-sample > small { background:var(--background) }
+.lab-frame { display:flex; flex-direction:column; position:relative; margin-block:var(--s2); overflow:auto;
+  background:var(--surface); outline:1px solid var(--line); border-radius:var(--r-panel); container:tile / inline-size }
+.lab-frame > * { flex-shrink:0 }
+.lab-config { background:var(--surface); padding-inline:var(--s3); border:1px solid var(--line); border-radius:var(--r-panel) }
+.lab-config .field { flex-wrap:wrap }
+.lab-empty { margin:auto; padding:var(--gutter); overflow-wrap:anywhere }
+.lab-empty code { display:block; margin-top:var(--s2) }
+@media (max-width:700px) {
+  .lab { height:auto }
+  .lab-stage { max-width:100% }
+  .lab-line { gap:var(--s2) }
+  .lab-line small { display:none }
+  .lab-dimension { flex:1 1 100% }
+  .lab-dimension input[type=range] { flex:1 }
+}

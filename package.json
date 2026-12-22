@@ -1,0 +1,39 @@
+{
+  "name": "senter",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.14.0"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build:example": "node tools/pack.ts plugins/quick-notes dist/example.zip",
+    "build:standard": "node tools/pack.ts plugins/todo dist/standard/todo.zip && node tools/pack.ts plugins/monitor dist/standard/monitor.zip",
+    "build:plugins": "pnpm build:example && pnpm build:standard",
+    "build:web": "vite build apps/web",
+    "build": "pnpm build:plugins && pnpm build:web",
+    "start": "node apps/server/main.ts",
+    "dev": "pnpm build:plugins && node apps/server/main.ts --dev",
+    "pc": "node apps/cli/main.ts",
+    "check": "tsc --noEmit",
+    "test": "pnpm build:plugins && node --test tests/*.test.ts",
+    "test:e2e": "pnpm build && playwright test",
+    "verify": "pnpm check && pnpm test && pnpm test:e2e"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/yauzl": "3.4.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7"
+  }
+}

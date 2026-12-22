@@ -1,0 +1,54 @@
+/* Adapted from better-design's interaction kit (THIRD-PARTY.md). */
+:where(button, a[href], summary, .color-input) {
+  position:relative; isolation:isolate; touch-action:manipulation;
+  outline:2px solid transparent; outline-offset:4px;
+  transform:scale(1);
+  transition:transform var(--motion-up) var(--spring), filter var(--motion-hover) var(--out),
+    color var(--motion-hover) var(--out), background-color var(--motion-hover) var(--out),
+    border-color var(--motion-hover) var(--out), box-shadow var(--motion-hover) var(--out),
+    outline-color var(--motion-hover) var(--out), outline-offset var(--motion-hover) var(--out);
+}
+:where(button, a[href], summary, .color-input)::after {
+  content:""; position:absolute; inset:0; pointer-events:none; border-radius:inherit; opacity:0;
+  background:radial-gradient(circle at var(--press-x,50%) var(--press-y,50%), currentColor,transparent 75%);
+  transition:opacity var(--motion-up) var(--out);
+}
+@media (hover:hover) {
+  :where(button, a[href], summary, .color-input):hover:not(:disabled) { filter:brightness(.96) }
+}
+:where(button, a[href], summary, .color-input):is(:active,[data-pressed]):not(:disabled) {
+  transform:scale(var(--press-scale,.96)); filter:brightness(.91);
+  transition-duration:var(--motion-down); transition-timing-function:var(--out)
+}
+:where(button, a[href], summary, .color-input)[data-pressed]::after { opacity:.11; transition-duration:var(--motion-down) }
+input, select, textarea, pre {
+  transition:background-color var(--motion-hover) var(--out),border-color var(--motion-hover) var(--out),
+    box-shadow var(--motion-hover) var(--out),outline-color var(--motion-hover) var(--out)
+}
+:where(input,select,textarea):not([type=file]):hover { border-color:var(--ink) }
+:where(input,select,textarea):not([type=file]):active { filter:brightness(.94) }
+:is(input,textarea,select,pre):focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+:where(button, a[href], summary, .color-input):focus-visible { outline-color:var(--focus); outline-offset:2px }
+dialog[open] { animation:open-dialog var(--motion-in) var(--out) }
+dialog[open]::backdrop, .tile-body:not([inert]), .picker-option, .success, .error, .plugin-row, .skeleton, .uninstalled {
+  animation:reveal var(--motion-in) var(--out)
+}
+.toast, .panel, .qn-page, .edit-note { animation:arrive var(--motion-in) var(--out) }
+.checked, .swatch svg { animation:mark var(--motion-switch) var(--snap) }
+@keyframes reveal { from { opacity:0 } }
+@keyframes open-dialog { from { opacity:0; transform:scale(.97) } }
+@keyframes arrive { from { opacity:0; translate:0 4px } }
+@keyframes mark { from { opacity:0; transform:scale(.85) } }
+@keyframes rotate { to { transform:rotate(1turn) } }
+.spin { animation:rotate .9s linear infinite }
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after,dialog::backdrop { transition:none !important; animation:none !important; scroll-behavior:auto !important }
+  :where(button, a[href], summary, .color-input):is(:active,[data-pressed]):not(:disabled) { transform:scale(1) }
+  .switch[data-pressed] span::before { transform:none }
+  .switch[aria-checked=true][data-pressed] span::before { transform:translateX(16px) }
+}
+@media (forced-colors:active) {
+  :focus-visible { outline:2px solid Highlight !important }
+  [aria-current=page],[aria-checked=true],[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-2px }
+  .swatch span,.color-input input { forced-color-adjust:none }
+}

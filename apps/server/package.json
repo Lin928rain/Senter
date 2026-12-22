@@ -1,0 +1,18 @@
+{
+  "name": "@pc/server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "@fastify/static": "11.0.0",
+    "@pc/protocol": "workspace:*",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "fastify": "5.12.10",
+    "quickjs-emscripten": "0.32.0",
+    "yauzl": "3.4.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.4"
+  }
+}

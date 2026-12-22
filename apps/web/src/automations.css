@@ -1,0 +1,31 @@
+.flow-form fieldset { min-width:0; margin:0; padding:0; border:none; display:grid; gap:var(--s3) }
+.flow-form label,.flow-form .field { display:grid; grid-template-columns:6rem minmax(0,1fr); align-items:baseline;
+  gap:var(--s1) var(--s3); font-weight:500; font-size:var(--body); overflow-wrap:anywhere }
+.flow-form .field { display:flex; align-items:center; padding:0 }
+.flow-form .text-input { width:100%; font-weight:400; text-overflow:ellipsis }
+.flow-form textarea { resize:vertical; vertical-align:top; min-height:var(--control-height) }
+.flow-action { border-top:1px solid var(--line); padding-top:var(--s3) }
+.flow-vars { display:flex; flex-wrap:wrap; align-items:center; gap:0 var(--s3); font-size:var(--sm);
+  color:var(--muted); margin-left:calc(6rem + var(--s3)) }
+.flow-vars .link { min-height:var(--control-height) }
+.flow-form .details dd { white-space:pre-wrap }
+.flow-form .modal-footer { position:sticky; bottom:0; z-index:1 }
+.flow-form .modal-body { scroll-margin-bottom:var(--head-height) }
+.flow-form :is(input,select,textarea,button) { scroll-margin-block:var(--s2) calc(var(--head-height) + var(--s6)) }
+.flow-form .error { margin-top:var(--s3) }
+.flow-run { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--s1) var(--s4);
+  padding-block:var(--s2); border-top:1px solid var(--line); color:var(--text) }
+.flow-run time,.flow-run span { color:var(--muted); font-size:var(--sm) }
+.flow-run [data-status=success] { color:var(--success) }
+.flow-run [data-status=failed] { color:var(--danger) }
+@container settings (max-width:30rem) {
+  .flow-row.plugin-row { flex-wrap:wrap; gap:var(--s1) }
+  .flow-row .grow,.flow-run .grow { flex-basis:100% }
+  .flow-row .tools { margin-left:auto }
+  .flow-run span { margin-left:auto }
+}
+@media(max-width:35rem) {
+  .flow-form label { grid-template-columns:minmax(0,1fr) }
+  .flow-vars { margin-left:0 }
+  .flow-form .text-input { font-size:1rem }
+}

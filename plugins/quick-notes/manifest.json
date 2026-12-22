@@ -1,0 +1,397 @@
+{
+  "apiVersion": 1,
+  "id": "personal.notes",
+  "name": "随手记",
+  "version": "1.0.2",
+  "description": "随时记下灵感，置顶重要便笺，也可以在首页快速记录。",
+  "icon": "sticky-note",
+  "permissions": [
+    "storage"
+  ],
+  "contributes": {
+    "events": [{ "id": "created", "title": "新建便笺" }],
+    "search": [{ "id": "notes", "title": "便笺正文", "page": "notes" }],
+    "commands": [{
+      "id": "capture", "title": "新建便笺", "action": "create", "automatable": true,
+      "fields": [{ "id": "body", "title": "便笺内容", "multiline": true }, { "id": "pinned", "title": "置顶" }]
+    }],
+    "pages": [
+      {
+        "id": "notes",
+        "title": "随手记",
+        "navigation": true,
+        "resource": "list"
+      }
+    ],
+    "settings": [
+      {
+        "id": "paper",
+        "title": "新便笺颜色",
+        "description": "只应用于之后创建的便笺。",
+        "type": "choice",
+        "default": "butter",
+        "choices": [
+          {
+            "value": "butter",
+            "label": "奶油黄"
+          },
+          {
+            "value": "mint",
+            "label": "薄荷绿"
+          },
+          {
+            "value": "lilac",
+            "label": "雾灰"
+          },
+          {
+            "value": "sky",
+            "label": "晴空蓝"
+          }
+        ]
+      },
+      {
+        "id": "timestamps",
+        "title": "显示记录时间",
+        "description": "在便笺上显示创建日期和时间。",
+        "type": "toggle",
+        "default": true
+      }
+    ],
+    "widgets": [
+      {
+        "id": "list",
+        "title": "便笺列表",
+        "description": "浏览全部或置顶便笺，直接在磁贴里管理。",
+        "size": [
+          9,
+          6
+        ],
+        "minSize": [
+          5,
+          4
+        ],
+        "resource": "list",
+        "config": [
+          {
+            "id": "scope",
+            "title": "显示范围",
+            "type": "choice",
+            "default": "all",
+            "choices": [
+              {
+                "value": "all",
+                "label": "全部便笺"
+              },
+              {
+                "value": "pinned",
+                "label": "仅置顶"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "capture",
+        "title": "快速记录",
+        "description": "直接在首页写下新想法。",
+        "size": [
+          8,
+          5
+        ],
+        "minSize": [
+          5,
+          4
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "id": "list",
+        "title": "查询便笺",
+        "description": "置顶优先，其余按创建时间倒序。可按正文或置顶状态筛选。",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "type": "string",
+              "enum": [
+                "all",
+                "pinned"
+              ]
+            },
+            "query": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        },
+        "outputSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "color": {
+                "type": "string",
+                "enum": [
+                  "butter",
+                  "mint",
+                  "lilac",
+                  "sky"
+                ]
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "body",
+              "pinned",
+              "color",
+              "createdAt"
+            ]
+          }
+        },
+        "example": {
+          "scope": "all"
+        }
+      },
+      {
+        "id": "detail",
+        "title": "查看便笺",
+        "description": "按 ID 获取一条便笺的完整内容。",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "pattern": "\\S"
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "color": {
+              "type": "string",
+              "enum": [
+                "butter",
+                "mint",
+                "lilac",
+                "sky"
+              ]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "id",
+            "body",
+            "pinned",
+            "color",
+            "createdAt"
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "title": "创建便笺",
+        "description": "保存一条便笺，可同时置顶。",
+        "risk": "write",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "pattern": "\\S"
+            },
+            "pinned": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "body"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "pattern": "\\S"
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "color": {
+              "type": "string",
+              "enum": [
+                "butter",
+                "mint",
+                "lilac",
+                "sky"
+              ]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "id",
+            "body",
+            "pinned",
+            "color",
+            "createdAt"
+          ]
+        },
+        "example": {
+          "body": "购买咖啡豆",
+          "pinned": true
+        }
+      },
+      {
+        "id": "pin",
+        "title": "设置置顶状态",
+        "description": "修改一条便笺的置顶状态。",
+        "risk": "write",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "pinned": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "pinned"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "pattern": "\\S"
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "color": {
+              "type": "string",
+              "enum": [
+                "butter",
+                "mint",
+                "lilac",
+                "sky"
+              ]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "id",
+            "body",
+            "pinned",
+            "color",
+            "createdAt"
+          ]
+        }
+      },
+      {
+        "id": "remove",
+        "title": "删除便笺",
+        "description": "按 ID 永久删除指定便笺。",
+        "risk": "destructive",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      }
+    ]
+  }
+}

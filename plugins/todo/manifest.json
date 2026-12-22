@@ -1,0 +1,986 @@
+{
+  "apiVersion": 1,
+  "id": "personal.todo",
+  "name": "待办",
+  "version": "1.0.2",
+  "description": "按项目和优先级安排任务，设置截止时间与站内提醒。",
+  "icon": "check",
+  "permissions": [
+    "storage"
+  ],
+  "contributes": {
+    "events": [
+      { "id": "completed", "title": "完成待办" },
+      { "id": "reminder", "title": "待办提醒到达" }
+    ],
+    "search": [{ "id": "tasks", "title": "待办、项目与备注", "page": "tasks" }],
+    "commands": [{
+      "id": "create", "title": "新建待办", "action": "create", "automatable": true,
+      "fields": [{ "id": "title", "title": "任务名称" }, { "id": "project", "title": "项目" }]
+    }],
+    "pages": [
+      {
+        "id": "tasks",
+        "title": "待办",
+        "navigation": true,
+        "resource": "tasks"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "list",
+        "title": "待办清单",
+        "description": "筛选要关注的任务，直接勾选完成。",
+        "size": [
+          9,
+          6
+        ],
+        "minSize": [
+          6,
+          4
+        ],
+        "resource": "tasks",
+        "config": [
+          {
+            "id": "status",
+            "title": "任务状态",
+            "type": "choice",
+            "default": "open",
+            "choices": [
+              {
+                "value": "open",
+                "label": "待完成"
+              },
+              {
+                "value": "done",
+                "label": "已完成"
+              },
+              {
+                "value": "all",
+                "label": "全部"
+              }
+            ]
+          },
+          {
+            "id": "due",
+            "title": "截止日期",
+            "type": "choice",
+            "default": "any",
+            "choices": [
+              {
+                "value": "any",
+                "label": "不限日期"
+              },
+              {
+                "value": "today",
+                "label": "今天"
+              },
+              {
+                "value": "overdue",
+                "label": "已逾期"
+              },
+              {
+                "value": "next7",
+                "label": "未来七天"
+              },
+              {
+                "value": "none",
+                "label": "无截止时间"
+              }
+            ]
+          },
+          {
+            "id": "project",
+            "title": "项目",
+            "type": "text",
+            "default": "",
+            "description": "留空显示所有项目"
+          }
+        ]
+      }
+    ],
+    "settings": [
+      {
+        "id": "order",
+        "title": "默认排序",
+        "type": "choice",
+        "default": "due",
+        "choices": [
+          {
+            "value": "due",
+            "label": "截止时间"
+          },
+          {
+            "value": "priority",
+            "label": "优先级"
+          },
+          {
+            "value": "newest",
+            "label": "最新创建"
+          }
+        ]
+      },
+      {
+        "id": "reminders",
+        "title": "站内提醒",
+        "type": "toggle",
+        "default": true,
+        "description": "重新开启时补发未完成任务错过的提醒。"
+      }
+    ],
+    "jobs": [
+      {
+        "id": "remind",
+        "title": "检查待办提醒",
+        "intervalSeconds": 5
+      }
+    ],
+    "resources": [
+      {
+        "id": "tasks",
+        "title": "查询待办",
+        "description": "默认待完成。按关键字、项目、优先级、状态和截止日期组合过滤。from 含、to 不含。today 与 next7 按服务本地日历，next7 含今天。每页默认 30 条。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "open",
+                "done",
+                "all"
+              ]
+            },
+            "due": {
+              "type": "string",
+              "enum": [
+                "any",
+                "today",
+                "overdue",
+                "next7",
+                "none"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "high",
+                "low"
+              ]
+            },
+            "from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "sort": {
+              "type": "string",
+              "enum": [
+                "due",
+                "priority",
+                "newest"
+              ]
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "project": {
+                    "type": "string",
+                    "maxLength": 48
+                  },
+                  "priority": {
+                    "type": "string",
+                    "enum": [
+                      "normal",
+                      "high",
+                      "low"
+                    ]
+                  },
+                  "dueAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "remindAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "completedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "notifiedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "notes",
+                  "project",
+                  "priority",
+                  "dueAt",
+                  "remindAt",
+                  "revision",
+                  "createdAt",
+                  "updatedAt",
+                  "completedAt",
+                  "notifiedAt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 48
+              }
+            }
+          },
+          "required": [
+            "items",
+            "total",
+            "offset",
+            "limit",
+            "projects"
+          ],
+          "additionalProperties": false
+        },
+        "example": {
+          "status": "open",
+          "priority": "high",
+          "sort": "due"
+        }
+      },
+      {
+        "id": "detail",
+        "title": "待办详情",
+        "description": "按 ID 读取单条任务与版本。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "high",
+                "low"
+              ]
+            },
+            "dueAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remindAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "completedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notifiedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "notes",
+            "project",
+            "priority",
+            "dueAt",
+            "remindAt",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "completedAt",
+            "notifiedAt"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "title": "新建待办",
+        "description": "时间须带时区。仅 remindAt 触发站内提醒。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "high",
+                "low"
+              ]
+            },
+            "dueAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remindAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "high",
+                "low"
+              ]
+            },
+            "dueAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remindAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "completedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notifiedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "notes",
+            "project",
+            "priority",
+            "dueAt",
+            "remindAt",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "completedAt",
+            "notifiedAt"
+          ],
+          "additionalProperties": false
+        },
+        "example": {
+          "title": "归还图书",
+          "priority": "high"
+        },
+        "risk": "write"
+      },
+      {
+        "id": "update",
+        "title": "修改待办",
+        "description": "只传需修改的字段。传 null 清空日期。可传 revision 防止覆盖。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "high",
+                "low"
+              ]
+            },
+            "dueAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remindAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "high",
+                "low"
+              ]
+            },
+            "dueAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remindAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "completedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notifiedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "notes",
+            "project",
+            "priority",
+            "dueAt",
+            "remindAt",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "completedAt",
+            "notifiedAt"
+          ],
+          "additionalProperties": false
+        },
+        "risk": "write"
+      },
+      {
+        "id": "complete",
+        "title": "完成或恢复",
+        "description": "done 默认 true，传 false 恢复。可传 revision 检查冲突。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "done": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "high",
+                "low"
+              ]
+            },
+            "dueAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remindAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "completedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notifiedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "notes",
+            "project",
+            "priority",
+            "dueAt",
+            "remindAt",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "completedAt",
+            "notifiedAt"
+          ],
+          "additionalProperties": false
+        },
+        "risk": "write"
+      },
+      {
+        "id": "remove",
+        "title": "删除待办",
+        "description": "永久删除指定任务。可传 revision 检查冲突。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "risk": "destructive"
+      }
+    ]
+  }
+}

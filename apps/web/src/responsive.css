@@ -1,0 +1,75 @@
+.board-switch, .board-name, .expand-tile {
+  display:flex; align-items:center; gap:6px; max-width:100%; min-height:var(--control-height); text-align:left
+}
+.board-switch span, .expand-tile span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.board-switch svg { color:var(--muted) }
+.board-switch:hover, .board-name:hover, .board-name[aria-current], .nav-row [aria-current], .nav-row button[aria-pressed=true] { color:var(--accent) }
+.board-switch:focus-visible { outline-offset:-2px }
+.board-list { max-height:50dvh; overflow:auto; padding-bottom:var(--s3) }
+.board-row, .nav-row { display:flex; align-items:center; gap:var(--s1) }
+.board-row { min-height:44px; border-bottom:1px solid var(--line) }
+.board-name { flex:1; min-width:0; overflow-wrap:anywhere }
+.board-form .text-input { min-width:0; width:auto; flex:1 }
+.board-list + p { overflow-wrap:anywhere }
+.flow-options label { display:flex; align-items:center; justify-content:space-between; min-height:48px; gap:var(--s2) }
+.flow-options .text-input { width:110px }
+.flow-options p { color:var(--muted); font-size:var(--sm); margin-bottom:var(--s3) }
+.flow-options [type=checkbox] { width:18px; height:18px }
+.flow-status { position:absolute; left:8px; bottom:6px; padding:2px 8px; background:var(--rail); color:white; font-size:var(--xs); border-radius:var(--r) }
+.expand-tile { padding-inline:var(--s3); flex:1; min-height:0 }
+.expand-tile span { flex:1 }
+.expand-tile:hover { color:var(--accent) }
+dialog .settings-nav { width:auto; border:0; background:var(--surface); padding:0 var(--s3) var(--s3) }
+dialog .settings-nav a { min-height:44px }
+.rail a { position:relative; flex-shrink:0 }
+.shortcuts, .directory-link .unread { display:none }
+.directory { padding:0 var(--dialog-gutter); display:flex; flex-direction:column; min-height:0; flex:1 }
+.directory-search { display:flex; align-items:center; gap:var(--s2); background:var(--background); color:var(--muted);
+  border:1px solid var(--line); padding:0 var(--s3); border-radius:var(--r); min-height:40px; flex:none }
+.directory-search input { border:0; background:none; flex:1; min-width:0; color:var(--ink); outline:none; padding:var(--s2) 0 }
+.directory-search:focus-within { border-color:var(--accent) }
+.directory-list { padding-block:var(--s2) var(--s4) }
+.directory-list h3 { font-size:var(--sm); font-weight:500; color:var(--muted); padding:var(--s3) var(--s2) var(--s1); overflow-wrap:anywhere }
+.directory-list section + section { margin-top:var(--s2); border-top:1px solid var(--line) }
+.directory-list p { padding:var(--s5); color:var(--muted); text-align:center }
+.dialog-inner:has(.directory) { display:flex; flex-direction:column; height:min(620px,calc(100dvh - 36px)) }
+.nav-row a { display:flex; flex:1; min-width:0; align-items:center; gap:var(--s3); min-height:var(--control-height);
+  padding:var(--s1) var(--s2); overflow-wrap:anywhere; border-radius:var(--r) }
+.nav-row a:hover { background:var(--hover) }
+.nav-row small { margin-left:auto; color:var(--accent) }
+.replace-pin { display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap; overflow-wrap:anywhere;
+  padding-block:var(--s3); border-bottom:1px solid var(--line); overflow:auto; flex:none; max-height:45% }
+.replace-pin p { width:100% }
+.replace-pin .btn { white-space:normal; min-width:0 }
+@container toolbar (width < 26rem) {
+  .topbar .tools .compact-tool { min-width:var(--control-height) }
+  .topbar .tools .compact-tool span { display:none }
+  .topbar .tools .compact-tool svg { display:block; width:19px; height:19px }
+}
+@media (width < 720px) {
+  .shell { flex-direction:column; padding-bottom:0 }
+  main { min-height:0 }
+  .topbar { flex-wrap:nowrap }
+  .wordmark, .rail .logo, .plugin-nav, .rail .event-link { display:none }
+  .rail { order:2; flex-direction:row; padding:4px 4px calc(4px + env(safe-area-inset-bottom));
+    width:100%; background:var(--surface); border-top:1px solid var(--line); color:var(--muted); --focus:var(--accent) }
+  .shortcuts { display:contents }
+  .rail a { flex:1; min-width:0; padding-inline:3px; line-height:1.25; gap:4px }
+  .rail a:hover { background:var(--hover); color:var(--ink) }
+  .rail a[aria-current] { background:transparent; color:var(--accent); font-weight:600 }
+  .rail a[aria-current]::before { content:none }
+  .rail a[aria-current] svg { color:inherit; stroke-width:2.25 }
+  .directory-link .unread { display:block; right:auto; left:calc(50% + 6px); background:var(--primary); color:var(--on-primary) }
+  .toast { bottom:calc(72px + env(safe-area-inset-bottom)) }
+  dialog:has(.directory) { margin:0; width:100%; max-height:none; border-radius:0; border:none;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+  .dialog-inner:has(.directory) { height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) }
+  .nav-row a,.directory-search { min-height:44px }
+  .nav-row button { width:44px; height:44px }
+  .directory-search input { font-size:1rem }
+}
+
+@container tile (width < 320px) {
+  .flow-controls .tile-size { padding-inline:var(--s1) }
+  .flow-controls .tile-size span { display:none }
+}

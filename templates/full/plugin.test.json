@@ -1,0 +1,51 @@
+{
+  "widths": [
+    359,
+    360,
+    361,
+    519,
+    520,
+    521
+  ],
+  "steps": [
+    {
+      "read": "recent",
+      "expect": []
+    },
+    {
+      "call": "log",
+      "input": {
+        "title": "园林笔记",
+        "minutes": 25
+      },
+      "expect": {
+        "title": "园林笔记",
+        "minutes": 25
+      }
+    },
+    {
+      "read": "recent",
+      "input": {
+        "short": true
+      },
+      "expect": [
+        {
+          "title": "园林笔记",
+          "minutes": 25
+        }
+      ]
+    }
+  ],
+  "ui": [
+    {
+      "view": "widget/summary",
+      "width": 240,
+      "fill": {
+        "书名": "街巷小记",
+        "分钟": "18"
+      },
+      "button": "记录",
+      "text": "街巷小记"
+    }
+  ]
+}

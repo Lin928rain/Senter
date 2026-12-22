@@ -1,0 +1,27 @@
+{
+  "apiVersion": 1,
+  "id": "demo.clock",
+  "name": "本机时间",
+  "version": "0.1.0",
+  "description": "提供当前 UTC 时间",
+  "icon": "clock",
+  "permissions": [],
+  "contributes": {
+    "resources": [
+      {
+        "id": "now",
+        "title": "当前时间",
+        "description": "返回 UTC 时间",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "example": {}
+      }
+    ]
+  }
+}

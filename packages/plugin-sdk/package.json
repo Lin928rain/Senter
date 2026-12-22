@@ -1,0 +1,10 @@
+{
+  "name": "@pc/plugin-sdk",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "@pc/protocol": "workspace:*"
+  }
+}

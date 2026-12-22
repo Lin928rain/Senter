@@ -1,0 +1,156 @@
+{
+  "apiVersion": 1,
+  "id": "demo.reading",
+  "name": "阅读记录",
+  "version": "0.1.0",
+  "description": "记录阅读时间，查看最近读过的书与时长。",
+  "icon": "book",
+  "permissions": [
+    "storage"
+  ],
+  "contributes": {
+    "events": [{ "id": "logged", "title": "添加阅读记录" }],
+    "commands": [{
+      "id": "log", "title": "记录阅读", "action": "log", "automatable": true,
+      "fields": [{ "id": "title", "title": "书名" }, { "id": "minutes", "title": "分钟" }]
+    }],
+    "pages": [
+      {
+        "id": "library",
+        "title": "阅读记录",
+        "navigation": true,
+        "resource": "recent"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "summary",
+        "title": "最近阅读",
+        "description": "记录阅读时长并查看最近的书目",
+        "responsive": { "compactRows": 6, "mediumRows": 5, "preferWidth": 320 },
+        "size": [
+          9,
+          6
+        ],
+        "minSize": [
+          6,
+          4
+        ],
+        "resource": "recent",
+        "config": [
+          {
+            "id": "short",
+            "title": "仅显示最近三条",
+            "type": "toggle",
+            "default": true
+          }
+        ]
+      }
+    ],
+    "settings": [
+      {
+        "id": "chart",
+        "title": "显示时长图",
+        "type": "toggle",
+        "default": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "recent",
+        "title": "最近阅读",
+        "description": "按新增顺序倒序返回，默认最多十条。",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "short": {
+              "type": "boolean"
+            }
+          }
+        },
+        "outputSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "minutes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1440
+              }
+            },
+            "required": [
+              "title",
+              "minutes"
+            ]
+          }
+        },
+        "example": {
+          "short": false
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "log",
+        "title": "记录阅读",
+        "description": "新增一条阅读记录，时长单位为分钟。",
+        "risk": "write",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "\\S"
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440
+            }
+          },
+          "required": [
+            "title",
+            "minutes"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "\\S"
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440
+            }
+          },
+          "required": [
+            "title",
+            "minutes"
+          ]
+        },
+        "example": {
+          "title": "园林笔记",
+          "minutes": 25
+        }
+      }
+    ]
+  }
+}
