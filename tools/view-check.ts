@@ -25,7 +25,10 @@ export async function checkViews(url:string,views:string[],widths:number[],ui:In
           return el?.dataset.view===view && el.offsetWidth===width
         },{width,view})
         await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
-        const status=await sample.evaluate(el=>({
+        const frame=sample.locator('iframe[sandbox]')
+        const host=await frame.count()?frame.contentFrame().locator('#root'):sample
+        if (host!==sample) await host.locator(':scope > *').first().waitFor({state:'attached'})
+        const status=await host.evaluate(el=>({
           problem:el.querySelector(':scope > .problem')?.textContent,
           excess:el.scrollWidth-el.clientWidth,
           collapsed:Array.from(el.querySelectorAll('input:not([type]),input[type=text],input[type=number],textarea'))
@@ -39,7 +42,10 @@ export async function checkViews(url:string,views:string[],widths:number[],ui:In
     for (const task of ui) {
       await controls.getByLabel('视图',{exact:true}).selectOption(task.view)
       await controls.getByLabel('宽度',{exact:true}).fill(String(task.width))
-      const sample=page.locator('.lab-frame[data-view="'+task.view+'"]')
+      const panel=page.locator('.lab-frame[data-view="'+task.view+'"]')
+      await panel.locator(':scope > .skeleton').waitFor({state:'detached'})
+      const frame=panel.locator('iframe[sandbox]')
+      const sample=await frame.count()?frame.contentFrame().locator('#root'):panel
       for (const [label,value] of Object.entries(task.fill ?? {})) {
         await sample.getByLabel(label,{exact:true}).fill(value)
       }

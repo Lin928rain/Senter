@@ -1,16 +1,20 @@
 import { savedRulesSchema } from './automation.ts'
-import type { AutomationRule } from '@pc/protocol'
+import type { AutomationRule, Reminder } from '@pc/protocol'
+import { checkReminders } from './validation.ts'
 import { createHash } from 'node:crypto'
 import { Ajv } from 'ajv'
 import addFormats from 'ajv-formats'
 import type { BackupPreview, Dashboard, Data, MigrationState, Notification, Options, PluginInfo } from '@pc/protocol'
 import { AppError, ensure } from './errors.ts'
-import { maxPackage, type Bundle } from './packages.ts'
+import { maxModule, validateAssets, type Bundle } from './packages.ts'
+import { checkItems, type Item } from './private-store.ts'
 import { parseManifest, validateEvents, validateOptions, validateWidgets } from './validation.ts'
 import schema from '../../packages/protocol/manifest.schema.json' with { type: 'json' }
 
-export interface Previous extends MigrationState { bundle: Bundle; createdAt: string }
+export interface Previous extends MigrationState { bundle: Bundle; createdAt: string; items?:Item[]; reminders?:Reminder[] }
 export interface SavedPlugin {
+  reminders?:Reminder[]
+  items?:Item[]
   id: string
   revision: number
   dataVersion: number
@@ -40,10 +44,14 @@ const options = { type:'object', additionalProperties:{anyOf:[{type:'string'},{t
 const revision = { type:'integer', minimum:0, maximum:Number.MAX_SAFE_INTEGER-1 }
 const date = { type:'string', format:'date-time' }
 const uuid = { type:'string', format:'uuid' }
-const bundle = object({
+function optional(required:Record<string,unknown>,extra:Record<string,unknown>) {
+  return {...object(required),properties:{...required,...extra}}
+}
+const privateItems={items:{type:'array',maxItems:50000,items:{type:'object'}},reminders:{type:'array',maxItems:256,items:{type:'object'}}}
+const bundle = optional({
   manifest:{type:'object'}, digest:{type:'string',pattern:'^[a-f0-9]{64}$'},
   frontend:{type:'string'}, backend:{type:'string'}
-})
+},{assets:{type:'object',maxProperties:256,additionalProperties:{type:'string'}}})
 const migration = {
   data:{type:'object'}, settings:options,
   widgets:list(object({id:uuid,type:schema.definitions.id,config:options}))
@@ -52,11 +60,11 @@ const validMigration = ajv.compile<MigrationState>(object(migration))
 const baseArchive=object({
   createdAt:date,
   dashboards:list(object({ id:{anyOf:[uuid,{const:'home'}]}, name:{type:'string',minLength:1,maxLength:40}, revision, widgets:{type:'array'} })),
-  plugins:list(object({
+  plugins:list(optional({
     id:schema.properties.id, revision, dataVersion:schema.properties.dataVersion, enabled:{type:'boolean'},
     settings:options, data:{type:'object'}, bundle:{anyOf:[bundle,{type:'null'}]},
-    previous:{anyOf:[object({...migration,createdAt:date,bundle}),{type:'null'}]}
-  })),
+    previous:{anyOf:[optional({...migration,createdAt:date,bundle},privateItems),{type:'null'}]}
+  },privateItems)),
   events:{type:'array',maxItems:500}
 })
 const valid=ajv.compile<Archive>({...baseArchive,properties:{...baseArchive.properties,rules:savedRulesSchema}})
@@ -76,7 +84,8 @@ export function checkMigration(value: unknown, original: MigrationState): assert
 function checkBundle(id: string, pack: Bundle, settings: Options, data: Data) {
   const {manifest:m,frontend,backend} = pack
   parseManifest(m)
-  ensure(m.id === id && Buffer.byteLength(frontend) <= maxPackage && Buffer.byteLength(backend) <= maxPackage, '备份插件 ID 或大小异常')
+  ensure(m.id === id && Buffer.byteLength(frontend) <= maxModule && Buffer.byteLength(backend) <= maxModule, '备份插件 ID 或大小异常')
+  validateAssets(pack)
   const c = m.contributes
   ensure(frontend.trim() || !(c.pages?.length || c.widgets?.length), '备份缺少前端入口')
   ensure(backend.trim() || !(c.actions?.length || c.search?.length || c.resources?.length || c.jobs?.length || (m.dataVersion ?? 1)>1), '备份缺少后端入口')
@@ -108,17 +117,21 @@ export function decodeBackup(bytes: Buffer, version: string) {
   ensure(distinct((archive.rules??[]).map(r=>r.id)),'备份含重复规则')
   const infos: PluginInfo[] = []
   for (const p of plugins) {
+    checkItems(p.items)
     checkData(p.data)
     ensure(p.bundle || !p.previous, '已卸载插件不能保留回滚代码')
-    if (!p.bundle) continue
+    if (!p.bundle) {ensure(!p.reminders?.length,'已卸载插件不能保留提醒');continue}
     checkBundle(p.id,p.bundle,p.settings,p.data)
+    checkReminders(p.bundle.manifest,p.reminders??[],true)
     const {manifest,digest} = p.bundle
     ensure(p.dataVersion === (manifest.dataVersion ?? 1), '插件数据版本不匹配')
     infos.push({manifest,digest,settings:p.settings,revision:p.revision,enabled:p.enabled})
     if (p.previous) {
       const old = p.previous
+      checkItems(old.items)
       checkData(old.data)
       checkBundle(p.id,old.bundle,old.settings,old.data)
+      checkReminders(old.bundle.manifest,old.reminders??[],true)
       ensure(distinct(old.widgets.map(w=>w.id)), '回滚点含重复磁贴')
       for (const w of old.widgets) {
         const type = old.bundle.manifest.contributes.widgets?.find(t=>t.id===w.type)
@@ -150,6 +163,6 @@ export function decodeBackup(bytes: Buffer, version: string) {
   }
   const preview: BackupPreview = { digest,version,createdAt,widgets:ids.length,events:events.length,automations:archive.rules?.length??0,
     dashboards:dashboards.map(b=>b.name), retained:plugins.length-infos.length,
-    plugins:infos.map(({manifest:{id,name,version,permissions},enabled})=>({id,name,version,permissions,enabled})) }
+    plugins:infos.map(({manifest:{id,name,version,permissions,network},enabled})=>({id,name,version,permissions,network,enabled})) }
   return {archive,preview}
 }

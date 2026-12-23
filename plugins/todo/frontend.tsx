@@ -81,13 +81,13 @@ export default ((React) => {
     const [error,setError] = React.useState('')
     const [busy,setBusy] = React.useState(false)
     React.useEffect(()=>{
-      const target = props.searchTarget
-      if (!target || mini) return
+      const ref = props.searchTarget?.ref ?? props.params.ref
+      if (!ref || mini) return
       let current = true
-      void read('detail',{id:target.ref}).then(value=>{ if (current) setEditor(value as Task) })
+      void read('detail',{id:ref}).then(value=>{ if (current) setEditor(value as Task) })
         .catch(err=>{ if (current) setError((err as Error).message) })
       return ()=>{ current=false }
-    },[props.searchTarget,read,mini])
+    },[props.searchTarget,props.params.ref,read,mini])
     const [tick,retry] = React.useReducer(n=>n+1,0)
     const query = JSON.stringify({...(mini ? config : Object.fromEntries(Object.entries(filter).filter(([,v])=>v))),offset})
     function change(key:keyof typeof filter,value:string) {

@@ -7,6 +7,9 @@ import type { AccessUpdate } from '@pc/protocol'
 import accessSchema from '../../packages/protocol/access.schema.json' with { type: 'json' }
 import schema from '../../packages/protocol/manifest.schema.json' with { type: 'json' }
 import { ensure, messageOf } from './errors.ts'
+import { checkNetwork } from './network.ts'
+import { filePath } from './private-store.ts'
+import type { ReminderChange } from '@pc/protocol'
 
 const ajv = new Ajv({ ownProperties: true, strict: true })
 addFormats(ajv)
@@ -17,11 +20,26 @@ export const validateEvents = ajv.compile<JobEvent[]>({
   items: {
     type: 'object', additionalProperties: false, required: ['type', 'title'],
     properties: {
-      type: schema.definitions.id, title: { type: 'string', minLength: 1, maxLength: 200 },
+      type: schema.definitions.id, page:schema.definitions.id, title: { type: 'string', minLength: 1, maxLength: 200 },
       body: { type: 'string', maxLength: 512 }, ref: { type: 'string', maxLength: 128 }
     }
   }
 })
+const validDate=ajv.compile({type:'string',format:'date-time'})
+export function validTarget(m:Manifest,event:JobEvent) {
+  return !event.page || m.contributes.pages?.some(p=>p.id===event.page)
+}
+export function checkReminders(m:Manifest,changes:unknown,snapshot=false):asserts changes is ReminderChange[] {
+  ensure(Array.isArray(changes) && changes.length<=(snapshot?256:32) &&
+    (!changes.length || m.permissions.includes('reminders')),'提醒超限或未授权')
+  for (const entry of changes) {
+    ensure(entry && typeof entry==='object' && typeof entry.id==='string' && /^[\w.-]{1,100}$/.test(entry.id),'提醒编号无效')
+    if (!snapshot && entry.at===null && Object.keys(entry).length===2) continue
+    ensure(Object.keys(entry).length===3 && validDate(entry.at) && Number.isFinite(Date.parse(entry.at)) &&
+      validateEvents([entry.event]) && validTarget(m,entry.event),'提醒时间、内容或目标页面无效')
+  }
+  if (snapshot) ensure(new Set(changes.map(r=>r.id)).size===changes.length,'提醒编号重复')
+}
 export const validSearch = ajv.compile<SearchItem[]>({
   type:'array', maxItems:51, items:{
     type:'object', additionalProperties:false, required:['ref','title'],
@@ -99,9 +117,20 @@ export interface Checks {
 export function parseManifest(raw: unknown) {
   ensure(validateManifest(raw), '插件清单不符合规范 ' + details(validateManifest))
   const { pages = [], widgets = [], settings = [], resources = [], actions = [] } = raw.contributes
+  checkNetwork(raw)
+  unique(raw.network?.secrets ?? [],'凭据')
   ensure(pages.length + widgets.length + settings.length + resources.length + actions.length + (raw.contributes.jobs?.length ?? 0), '插件未提供任何功能')
   for (const [name, entries] of Object.entries(raw.contributes)) unique(entries, name)
   checkFields(settings)
+  for (const service of raw.contributes.services??[]) {
+    ensure(!!service.resource!==!!service.file,'服务须指定一项资源或文件')
+    if (service.resource) ensure(resources.some(r=>r.id===service.resource),'服务引用了未声明的资源')
+    if (service.file) {
+      filePath(service.file)
+      ensure(raw.permissions.includes('files') && !service.file.startsWith('cache/'),'文件服务需要 files 权限且不能共享缓存')
+    }
+  }
+  for (const entry of raw.contributes.imports??[]) ensure(entry.plugin!==raw.id,'不能引用自己的服务')
   const checks = new Map<string, Checks>()
   // Each manifest gets its own schema namespace. Plugins cannot replace another plugin's schema.
   const compiler = new Ajv({ ownProperties: true, strict: true, addUsedSchema: false })

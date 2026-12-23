@@ -69,12 +69,36 @@ async function start() {
   using schema = vm.newString(JSON.stringify({contributes,dataVersion}))
   vm.unwrapResult(vm.callFunction(validate,vm.undefined,schema)).dispose()
   const invoke = vm.getProp(exports,'invoke')
+  const callbacks=new Map<number,QuickJSHandle>()
+  let current=0
   port.on('message', async request => {
+    if (request.answer!==undefined) {
+      const resolve=callbacks.get(request.answer)
+      if (!resolve) return
+      callbacks.delete(request.answer)
+      try {
+        using raw=vm.newString(request.payload)
+        vm.unwrapResult(vm.callFunction(resolve,vm.undefined,raw)).dispose()
+        drain()
+      } finally { resolve.dispose() }
+      return
+    }
+    const token=++current
+    let requests=0
     try {
+      using bridge=request.network || request.files || request.database || request.progress || request.services ? vm.newFunction('send',(raw,resolve)=>{
+        if (current!==token || !raw || vm.typeof(raw)!=='string' || !resolve || vm.typeof(resolve)!=='function')
+          throw new Error('NETWORK_DENIED')
+        const payload=vm.getString(raw)
+        if (++requests>1024 || callbacks.size>=16 || Buffer.byteLength(payload)>1024*1024) throw new Error('REQUEST_LIMIT')
+        const id=++seq
+        callbacks.set(id,resolve.dup())
+        port.postMessage({exchange:id,payload})
+      }) : undefined
       using input = vm.newString(JSON.stringify(request))
-      using result = vm.unwrapResult(vm.callFunction(invoke,vm.undefined,input))
+      using result = vm.unwrapResult(vm.callFunction(invoke,vm.undefined,input,bridge ?? vm.undefined))
       using reply = await settle(result)
-      const {output,data,emitted} = JSON.parse(vm.getString(reply))
+      const {output,data,emitted,reminders} = JSON.parse(vm.getString(reply))
       if (typeof output !== 'string') throw new Error('必须返回 JSON')
       if (request.kind === 'migrate') {
         if (Buffer.byteLength(output) > 32 * MiB) throw new Error('迁移结果超过 32 MiB')
@@ -87,10 +111,14 @@ async function start() {
         throw new Error('单次结果不能超过 4 MiB，插件数据不能超过 8 MiB')
       }
       if (emitted && Buffer.byteLength(emitted)>128*1024) throw new Error('事件过大')
-      port.postMessage({output,data,emitted})
+      if (reminders && Buffer.byteLength(reminders)>128*1024) throw new Error('提醒过大')
+      port.postMessage({output,data,emitted,reminders})
     } catch (error) {
       port.postMessage({ error: messageOf(error).slice(0, 300) || '插件调用失败' })
     } finally {
+      current++
+      for (const cb of callbacks.values()) cb.dispose()
+      callbacks.clear()
       for (const id of timers.keys()) clear(id)
     }
   })

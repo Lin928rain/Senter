@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { build } from 'esbuild'
+import { frameDocument } from './frame.ts'
 import { buildServer } from '../apps/server/app.ts'
 import { API, type JobStatus } from '../packages/protocol/index.ts'
 import type { bundle } from './bundle.ts'
@@ -15,14 +16,14 @@ const entry = resolve(import.meta.dirname,'../apps/web/src/Preview.tsx')
 async function assets() {
   const {outputFiles} = await build({
     entryPoints:[entry],bundle:true,write:false,outfile:'preview.js',format:'esm',target:'es2022',
-    jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'
+    jsx:'automatic',define:{'process.env.NODE_ENV':'"production"',__PC_FRAME__:JSON.stringify(frameDocument())},logLevel:'silent'
   })
   return outputFiles
 }
 
 export async function openPreview(archive:Archive, web=true) {
   const temp = mkdtempDisposableSync(join(tmpdir(),'pc-plugin-'))
-  const app = await buildServer({dataDir:temp.path}).catch(e=>{temp.remove();throw e})
+  const app = await buildServer({dataDir:temp.path,offline:true}).catch(e=>{temp.remove();throw e})
   async function close() {
     try {await app.close()} finally {temp.remove()}
   }
@@ -74,7 +75,7 @@ export async function testPlugin(archive:Archive, dir?:string) {
       const result=await invoke(kind,key,step.input ?? {})
       if ('expect' in step && !isDeepStrictEqual(result,step.expect)) throw new Error('测试步骤 '+(i+1)+' 返回值与 expect 不一致 · '+key)
     }
-    const skipped:string[]=[]
+    const skipped:string[]=(defs.imports??[]).map(i=>'imports/'+i.id)
     for (const def of defs.resources ?? []) {
       if (steps.some(s=>s.read===def.id)) continue
       const input=def.example ?? {}
@@ -96,13 +97,15 @@ export async function testPlugin(archive:Archive, dir?:string) {
         checks.push('commands/'+cmd.id)
       }
     }
-    if (defs.jobs?.length) {
-      const deadline=Date.now()+15000
+    for (const job of defs.jobs ?? []) if (job.network) skipped.push('jobs/'+job.id)
+    const localJobs=defs.jobs?.filter(job=>!job.network) ?? []
+    if (localJobs.length) {
+      const deadline=Date.now()+15000+localJobs.reduce((ms,j)=>ms+(j.timeoutSeconds??0)*1000,0)
       for (;;) {
         const jobs:JobStatus[]=await server.api('/jobs')
         const failure=jobs.find(job=>job.error)
         if (failure) throw new Error('jobs/'+failure.id+' · '+failure.error)
-        if (jobs.length===defs.jobs.length && jobs.every(job=>job.runs)) {
+        if (jobs.length===localJobs.length && jobs.every(job=>job.runs)) {
           checks.push(...jobs.map(j=>'jobs/'+j.id))
           break
         }
@@ -115,6 +118,7 @@ export async function testPlugin(archive:Archive, dir?:string) {
       const { checkViews }=await import('./view-check.ts')
       await checkViews(server.url,views,sizes,ui)
     }
-    return {passed:true,temporary:true,checks,skipped,views,interactions:ui.length,widths:views.length?sizes:[]}
+    const diagnostics=await server.api('/plugins/'+manifest.id+'/diagnostics')
+    return {passed:true,temporary:true,checks,skipped,views,interactions:ui.length,widths:views.length?sizes:[],diagnostics}
   } finally {await server.close()}
 }

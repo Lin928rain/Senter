@@ -1,8 +1,9 @@
 import { createRoot } from 'react-dom/client'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, Settings as SettingsIcon } from 'lucide-react'
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { CircleAlert, CircleCheck, Maximize, Minimize, Settings as SettingsIcon } from 'lucide-react'
 import { Events } from './Events'
-import { active, type SearchTarget, type SearchHit, type Snapshot } from '@pc/protocol'
+import { desktop,listening } from './desktop'
+import { API, active, type SearchTarget, type SearchHit, type Snapshot } from '@pc/protocol'
 import { Palette } from './Palette'
 import { boardPath } from './Boards'
 import { goto, messageOf, request, SystemContext, type Preferences, type System } from './system'
@@ -27,14 +28,34 @@ function loadPreferences(): Preferences {
 }
 
 function App() {
+  const [cached,setCached]=useState<string[]>([])
+  const [expanded,setExpanded]=useState(false)
   const [prefs, setPrefs] = useState(loadPreferences)
   const [path, setRoute] = useState(location.hash.slice(2))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState<{ text: string; error: boolean }>()
   const [state, setState] = useState<Snapshot>()
+  const all = path.startsWith('all/')
+  const route = all ? path.slice(4) : path
+  const [section,pluginId,pageId]=route.split('?')[0].split('/')
+  const plugin = state?.plugins.find(p => p.manifest.id === pluginId)
+  const page = active(plugin) ? plugin.manifest.contributes.pages?.find(p => p.id === pageId) : undefined
+  const inPlugin = section === 'p' && page && plugin
+  useLayoutEffect(()=>{
+    setExpanded(false)
+    if (inPlugin && page?.keepAlive) setCached(prev=>[route,...prev.filter(p=>p!==route)].slice(0,5))
+  },[route,!!inPlugin,page?.keepAlive])
+  useEffect(()=>{
+    if (!expanded) return
+    const escape=(e:KeyboardEvent)=>{if (e.key==='Escape' && !document.querySelector('dialog[open]')) setExpanded(false)}
+    window.addEventListener('keydown',escape)
+    return ()=>window.removeEventListener('keydown',escape)
+  },[expanded])
   const [palette,setPalette] = useState<'all'|'commands'>()
   const [target,setTarget] = useState<{path:string; hit:SearchHit; search?:SearchTarget}>()
   const latest = useRef(0)
+  const currentVersion=useRef<string|undefined>(undefined)
+  currentVersion.current=state?.version
   const toastTimer = useRef<number>(0)
   const seen = useRef<number | undefined>(undefined)
   const notify = useCallback((text: string, error = false) => {
@@ -85,12 +106,41 @@ function App() {
     if (!state) return
     const newest = state.notifications?.[0]
     if (newest && seen.current !== undefined && newest.id > seen.current) {
+      for (const event of (state.notifications??[]).slice(0,5)) if (event.id>seen.current) desktop(state,event)
       const title = Array.from(newest.title)
       notify(title.length > 48 ? title.slice(0,48).join('') + '…' : newest.title)
     }
     seen.current = Math.max(seen.current ?? 0, newest?.id ?? 0)
   }, [state, notify])
   useEffect(bindInteractions, [])
+  useEffect(()=>{
+    const controller=new AbortController()
+    let reconnect:number|undefined,refresh:number|undefined
+    async function subscribe() {
+      try {
+        const response=await fetch(API+'/changes',{headers:{'x-pc-client':'1'},signal:controller.signal})
+        if (!response.ok || !response.body) return
+        const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+        let pending=''
+        while (!controller.signal.aborted) {
+          const {done,value}=await reader.read()
+          if (done) break
+          const frames=(pending+value).split('\n\n')
+          pending=frames.pop()!
+          for (const frame of frames) {
+            if (!frame.startsWith('data: ') || (document.hidden && !listening()) || frame.slice(6)===currentVersion.current) continue
+            clearTimeout(refresh)
+            refresh=window.setTimeout(()=>{if (frame.slice(6)!==currentVersion.current) void reload()},60)
+          }
+        }
+      } catch { /* the version check remains available while reconnecting */ }
+      finally {
+        if (!controller.signal.aborted) reconnect=window.setTimeout(subscribe,5000)
+      }
+    }
+    void subscribe()
+    return ()=>{controller.abort();clearTimeout(reconnect);clearTimeout(refresh)}
+  },[reload])
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if ((event.key === PREFS_KEY || event.key === null) && event.storageArea === localStorage) setPrefs(loadPreferences())
@@ -103,7 +153,7 @@ function App() {
   useEffect(() => {
     let active = true
     const check = async () => {
-      if (document.hidden) return
+      if (document.hidden && !listening()) return
       try {
         const { version } = await request<{ version: string }>('/version')
         if (active && (version !== state?.version || error)) await reload()
@@ -123,16 +173,11 @@ function App() {
     </main>
   </div>
 
-  const all = path.startsWith('all/')
-  const route = all ? path.slice(4) : path
-  const [section, pluginId, pageId] = route.split('/')
-  const plugin = state.plugins.find(p => p.manifest.id === pluginId)
-  const page = active(plugin) ? plugin.manifest.contributes.pages?.find(p => p.id === pageId) : undefined
-  const inPlugin = section === 'p' && page && plugin
+  const routes=inPlugin?[route,...cached.filter(p=>p!==route)]:cached
   const inSettings = section === 'settings'
   const unread = state.notifications?.length ?? 0
   const current = target?.path===route ? target : undefined
-  const hasEvents = current?.path==='events' || unread > 0 || state.plugins.some(p => p.manifest.contributes.jobs?.length)
+  const hasEvents = current?.path==='events' || unread > 0 || state.plugins.some(p => p.manifest.contributes.jobs?.length || p.manifest.permissions.includes('reminders'))
   const inEvents = section === 'events' && hasEvents
   const board = (section === 'home' && state.dashboards?.find(b => b.id === pluginId)) || state.dashboard
   const onHome = !inPlugin && !inSettings && !inEvents
@@ -155,14 +200,28 @@ function App() {
     if (next!==path) goto(next)
   }
   return <SystemContext.Provider value={{ openSearch:()=>setPalette('all'), state, reload, mutate, preferences: prefs, updatePreferences, notify }}>
-    <div className="shell">
+    <div className={expanded?'shell expanded-page':'shell'}>
       <Navigation route={route} all={all} home={onHome} settings={inSettings} events={inEvents} hasEvents={hasEvents}/>
       <main>
-        {inEvents ? <Events target={current?.hit}/> : inSettings ? <Settings section={pluginId} id={pageId}/> : inPlugin ? <>
-          <Header title={page!.title}>{plugin!.manifest.contributes.settings?.length ? <a className="btn" href={'#/settings/plugin/' + pluginId}>
+        {inEvents ? <Events target={current?.hit}/> : inSettings ? <Settings section={pluginId} id={pageId}/> : inPlugin ? expanded ?
+          <button className="exit-expanded btn" aria-label="退出全屏" onClick={()=>setExpanded(false)}><Minimize/></button> :
+          <Header title={page!.title}>
+            {page?.fullscreen && <button className="icon-btn" aria-label="全屏显示" onClick={()=>setExpanded(true)}><Maximize/></button>}
+            {plugin!.manifest.contributes.settings?.length ? <a className="btn" href={'#/settings/plugin/' + pluginId}>
             <SettingsIcon/><span>插件设置</span></a> : null}</Header>
-          <div className="scroll" key={route}><PluginView searchTarget={current?.search} plugin={plugin!} definition={page!}/></div>
-        </> : <Home key={board.id} board={board} target={current?.hit}/>}
+          : <Home key={board.id} board={board} target={current?.hit}/>}
+        {routes.map(url=>{
+          const [name,query]=url.split('?')
+          const [,id,key]=name.split('/')
+          const owner=state.plugins.find(p=>p.manifest.id===id)
+          if (!active(owner)) return null
+          const definition=owner.manifest.contributes.pages?.find(p=>p.id===key)
+          const visible=url===route && !!inPlugin
+          if (!definition || (!visible && !definition.keepAlive)) return null
+          return <Activity key={owner.digest+'/'+url} mode={visible?'visible':'hidden'}>
+            <div className="scroll"><PluginView query={query} searchTarget={visible?current?.search:undefined} plugin={owner} definition={definition}/></div>
+          </Activity>
+        })}
       </main>
       {palette && <Palette commandsOnly={palette==='commands'} close={()=>setPalette(undefined)} select={select}/>}
       {(error || notice) && <div className="toast" role="status">

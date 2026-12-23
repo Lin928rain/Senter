@@ -7,8 +7,13 @@ import type { Dashboard, Data, Instance, JobEvent, Notification, Snapshot } from
 import { encodeBackup, type Archive, type SavedPlugin } from './backup.ts'
 import type { Bundle } from './packages.ts'
 import { ensure } from './errors.ts'
+import { Vault } from './vault.ts'
+import { PrivateStore } from './private-store.ts'
+import type { Reminder, ReminderChange } from '@pc/protocol'
 
 export class Store {
+  vault:Vault
+  privateData:PrivateStore
   flows:AutomationStore
   private db: DatabaseSync
   private lease: DatabaseSync
@@ -25,6 +30,8 @@ export class Store {
     try {
       this.db = new DatabaseSync(join(dir, 'center.sqlite'))
       this.migrate()
+      this.vault=new Vault(this.db)
+      this.privateData=new PrivateStore(this.db)
       this.flows=new AutomationStore(this.db)
     } catch (error) {
       this.lease.close()
@@ -42,6 +49,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS recovery (
         id INTEGER PRIMARY KEY CHECK(id=1), createdAt TEXT NOT NULL, reason TEXT NOT NULL, content BLOB NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS reminders (
+        plugin TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(plugin,id)
+      );
+      CREATE INDEX IF NOT EXISTS reminder_time ON reminders(at);
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, pluginId TEXT NOT NULL, jobId TEXT NOT NULL,
         createdAt TEXT NOT NULL, payload TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0
@@ -118,7 +129,12 @@ export class Store {
     return this.records().filter((p): p is SavedPlugin & {bundle:Bundle} => !!p.bundle)
   }
 
-  saved(id: string): SavedPlugin | undefined { return this.records(id)[0] }
+  saved(id: string): SavedPlugin | undefined {
+    const record=this.records(id)[0]
+    if (record) record.items=this.privateData.snapshot(id)
+    if (record) record.reminders=this.reminders(id)
+    return record
+  }
 
   private transaction(run: () => void) {
     this.db.exec('BEGIN IMMEDIATE')
@@ -127,7 +143,8 @@ export class Store {
   }
 
   backup() {
-    return encodeBackup({createdAt:new Date().toISOString(), dashboards:this.dashboards(), plugins:this.records(), events:this.events(), rules:this.flows.rules()})
+    const plugins=this.records().map(p=>({...p,items:this.privateData.snapshot(p.id),reminders:this.reminders(p.id)}))
+    return encodeBackup({createdAt:new Date().toISOString(), dashboards:this.dashboards(), plugins, events:this.events(), rules:this.flows.rules()})
   }
 
   recovery(): Snapshot['recovery'] {
@@ -145,6 +162,8 @@ export class Store {
   }
 
   private putPlugin(p: SavedPlugin) {
+    this.db.prepare('DELETE FROM reminders WHERE plugin=?').run(p.id)
+    this.applyReminders(p.id,p.reminders)
     this.db.prepare(`INSERT INTO plugins(id,bundle,enabled,settings,data,revision,dataVersion,previous) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET bundle=excluded.bundle,enabled=excluded.enabled,settings=excluded.settings,
       data=excluded.data,revision=excluded.revision,dataVersion=excluded.dataVersion,previous=excluded.previous`)
@@ -152,11 +171,34 @@ export class Store {
         p.revision,p.dataVersion,p.previous && JSON.stringify(p.previous))
   }
 
+  // Bindings are local grants. Removing either package must also invalidate a
+  // grant when that exact package is reinstalled or restored by rollback.
+  private unlink(id:string) {
+    const digest=this.db.prepare("SELECT json_extract(bundle,'$.digest') digest FROM plugins WHERE id=?").get(id)?.digest
+    if (!digest) return
+    const rows=this.db.prepare("SELECT id,policy FROM plugin_access WHERE json_type(policy,'$.links')='array'").all()
+    for (const row of rows) {
+      const policy:PluginAccess=JSON.parse(String(row.policy))
+      const links=policy.links!.filter(l=>l.provider!==digest && l.consumer!==digest)
+      if (links.length===policy.links!.length) continue
+      if (links.length) policy.links=links
+      else delete policy.links
+      this.db.prepare('UPDATE plugin_access SET policy=? WHERE id=?').run(JSON.stringify(policy),row.id)
+    }
+  }
+
   replace(plugin: SavedPlugin, boards: Dashboard[], reason?: 'rollback' | 'reinstall') {
     this.transaction(() => {
       if (reason) this.checkpoint(reason)
       this.flows.pauseFor(plugin.id)
+      this.vault.remove(plugin.id)
+      this.unlink(plugin.id)
       this.putPlugin(plugin)
+      if (reason==='rollback') this.privateData.restore(plugin.id,plugin.items)
+      else {
+        this.privateData.commit(plugin.id)
+        this.privateData.clearCache(plugin.id)
+      }
       for (const board of boards) this.saveDashboard(board.id,board.widgets,board.revision)
     })
   }
@@ -165,8 +207,10 @@ export class Store {
     this.transaction(() => {
       this.checkpoint('restore')
       this.flows.restore(archive.rules??[])
-      this.db.exec('DELETE FROM plugins; DELETE FROM dashboards; DELETE FROM events')
-      for (const p of archive.plugins) this.putPlugin(p)
+      this.vault.removeAll()
+      this.db.exec("UPDATE plugin_access SET policy=json_remove(policy,'$.links') WHERE json_type(policy,'$.links') IS NOT NULL")
+      this.db.exec('DELETE FROM plugins; DELETE FROM dashboards; DELETE FROM events; DELETE FROM items; DELETE FROM reminders')
+      for (const p of archive.plugins) { this.putPlugin(p); this.privateData.restore(p.id,p.items) }
       const board = this.db.prepare('INSERT INTO dashboards(id,name,sort,revision,widgets) VALUES (?,?,?,?,?)')
       archive.dashboards.forEach((b,i) => board.run(b.id,b.name,i,b.revision,JSON.stringify(b.widgets)))
       const event = this.db.prepare('INSERT INTO events(id,pluginId,jobId,createdAt,seen,payload) VALUES (?,?,?,?,?,?)')
@@ -203,8 +247,26 @@ export class Store {
 
   uninstall(id:string, revision:number) {
     this.transaction(()=>{
+      this.unlink(id)
       this.flows.pauseFor(id)
       this.removePlugin(id,revision)
+      this.db.prepare('DELETE FROM reminders WHERE plugin=?').run(id)
+      this.privateData.clearCache(id)
+      this.vault.remove(id)
+    })
+  }
+
+  saveVault(id:string, revision:number, value:Parameters<Vault['save']>[1]) {
+    this.transaction(()=>{
+      this.vault.save(id,value)
+      this.touch(id,revision)
+    })
+  }
+
+  clearCache(id:string,revision:number) {
+    this.transaction(()=>{
+      this.privateData.clearCache(id)
+      this.touch(id,revision)
     })
   }
 
@@ -230,8 +292,38 @@ export class Store {
     return JSON.parse(String(row.data))
   }
 
-  commitAction(id:string,revision:number,data:string|undefined,events:JobEvent[],delivery?:Delivery) {
+  reminders(id:string):Reminder[] {
+    return this.db.prepare('SELECT id,at,payload FROM reminders WHERE plugin=? ORDER BY at,id').all(id)
+      .map(r=>({id:String(r.id),at:new Date(Number(r.at)).toISOString(),event:JSON.parse(String(r.payload))}))
+  }
+
+  private applyReminders(id:string,changes:ReminderChange[]=[]) {
+    if (!changes.length) return
+    for (const item of changes) {
+      if (item.at===null) this.db.prepare('DELETE FROM reminders WHERE plugin=? AND id=?').run(id,item.id)
+      else this.db.prepare('INSERT OR REPLACE INTO reminders VALUES (?,?,?,?)').run(id,item.id,Date.parse(item.at),JSON.stringify(item.event))
+    }
+    ensure(Number(this.db.prepare('SELECT count(*) n FROM reminders WHERE plugin=?').get(id)!.n)<=256,'最多保留 256 个提醒')
+  }
+
+  deliverDue(id:string) {
+    const due=this.db.prepare('SELECT id,payload FROM reminders WHERE plugin=? AND at<=? ORDER BY at,id LIMIT 32').all(id,Date.now())
+    if (!due.length) return false
     this.transaction(()=>{
+      const insert=this.db.prepare('INSERT INTO events(pluginId,jobId,createdAt,payload) VALUES (?,?,?,?)')
+      for (const row of due) {
+        insert.run(id,'@reminder',new Date().toISOString(),row.payload)
+        this.db.prepare('DELETE FROM reminders WHERE plugin=? AND id=?').run(id,row.id)
+      }
+      this.db.exec('DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET 500)')
+    })
+    return true
+  }
+
+  commitAction(id:string,revision:number,data:string|undefined,events:JobEvent[],delivery?:Delivery,reminders?:ReminderChange[]) {
+    this.transaction(()=>{
+      this.applyReminders(id,reminders)
+      this.privateData.commit(id)
       if(data!==undefined) this.change(id,'data',data,revision)
       else this.touch(id,revision)
       if(delivery) this.flows.finish(delivery.id)
@@ -239,8 +331,11 @@ export class Store {
     })
   }
 
-  commitJob(id: string, job: string, events: JobEvent[], revision: number, triggers:JobEvent[], data?: string) {
+  commitJob(id: string, job: string, events: JobEvent[], revision: number, triggers:JobEvent[], data?: string, storage=this.privateData,reminders:ReminderChange[]=[]) {
     this.transaction(() => {
+      this.applyReminders(id,reminders)
+      if (data===undefined && (storage.dirty(id)||reminders.length)) this.touch(id,revision)
+      storage.commit(id)
       if (data !== undefined) this.change(id, 'data', data, revision)
       this.flows.enqueue(id,triggers)
       if (events.length) {

@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { ShieldCheck, Check, CircleAlert, History, RefreshCw, Plus, Settings2, ShieldAlert, Trash2 } from 'lucide-react'
 import { missingAccess, active, newerVersion, type PackagePreview, type Manifest, type PluginInfo } from '@pc/protocol'
-import { permissions, PluginAccess } from './PluginAccess'
+import { permissions, PluginAccess, NetworkDetails } from './PluginAccess'
 import { Badge, Modal, Toggle } from './components'
-import { messageOf, pluginPath, request, useSystem } from './system'
+import { assetUrl, messageOf, pluginPath, request, useSystem } from './system'
 import { upload, FileDrop } from './FileDrop'
 
 interface Preview extends PackagePreview { file: Blob }
@@ -34,10 +34,17 @@ function Details({ preview }: { preview: Preview }) {
       {dataVersion && dataVersion !== (manifest.dataVersion ?? 1) && <div><dt>数据迁移</dt><dd>第 {dataVersion} 版 → 第 {manifest.dataVersion ?? 1} 版</dd></div>}
       <div><dt>声明权限</dt><dd>{manifest.permissions.map(key => permissions[key]).join('、') || '无'}</dd></div>
       {!!added.length && <div><dt>新增权限</dt><dd><strong>{added.map(k=>permissions[k]).join('、')}</strong></dd></div>}
+      <NetworkDetails policy={manifest.network} previous={current?.network}/>
+      {!!(c.pages?.length || c.widgets?.length) && <div><dt>前端运行</dt><dd>{manifest.sandbox?'强制隔离视图':'默认与工作台同源'}</dd></div>}
+      {c.services?.map(s=><div key={s.id}><dt>提供共享</dt><dd>{s.title} · {s.resource??s.file}</dd></div>)}
+      {c.imports?.map(i=><div key={'import/'+i.id}><dt>申请读取</dt><dd>{i.plugin} / {i.service} · 需另行授权</dd></div>)}
+      {c.jobs?.some(j=>j.timeoutSeconds) && <div><dt>独立任务</dt><dd>{c.jobs.filter(j=>j.timeoutSeconds).map(j=>j.title+'（最长 '+j.timeoutSeconds+' 秒）').join('、')}，启用后立即运行</dd></div>}
+      {c.jobs?.some(j=>j.network) && <div><dt>自动联网</dt><dd>{c.jobs.filter(j=>j.network).map(j=>j.title+'（每 '+j.intervalSeconds+' 秒）').join('、')}，启用后立即运行</dd></div>}
     </dl>
     {current && <p>更新会保留启停状态，并用当前版本替换上次回滚点。</p>}
+    {current?.network && <p>更新后需重新设置凭据并登录。</p>}
     {!current && dataVersion && <p>将沿用上次卸载时保留的数据。安装前会备份当前库，覆盖上一次自动备份。</p>}
-    <div className="warning"><ShieldAlert size={20}/><span>确认后授予已开放的后端权限，保留本机撤销记录。插件页面与工作台同源，仅安装可信插件。</span></div>
+    <div className="warning"><ShieldAlert size={20}/><span>确认后授予已开放的后端权限，保留本机撤销记录。仅安装可信插件。</span></div>
   </div>
 }
 
@@ -70,7 +77,7 @@ export function Plugins() {
       setUploadError('')
       try {
         if (local && !/\.zip$/i.test(local.name)) throw new Error('请选择 ZIP 格式的插件包')
-        if (local && local.size > 4 * 1024 * 1024) throw new Error('插件包不能超过 4 MiB')
+        if (local && local.size > 16 * 1024 * 1024) throw new Error('插件包不能超过 16 MiB')
         setProgress(0)
         const blob = local ?? await (digest ? request<Blob>('/standard/' + digest) : exampleArchive())
         const result = await upload<PackagePreview>(blob, setProgress)
@@ -139,7 +146,7 @@ export function Plugins() {
         const pack = state.standard?.find(p=>p.id===m.id)
         const update = pack ?? (example && example.id===m.id ? example : undefined)
         return <div key={m.id} className="plugin-row">
-          <Badge name={m.icon}/>
+          <Badge name={m.icon} src={m.iconAsset && active(plugin)?assetUrl(m.id,plugin.digest,m.iconAsset):undefined}/>
           <div className="grow"><h3>{m.name}<small>v{m.version}</small></h3>
             <p className={plugin.error ? 'error' : ''}>{plugin.error || (missingAccess(plugin) ? '已停用，请先恢复必需权限' : plugin.enabled ? m.description : '已停用，重新启用即可恢复')}</p>
           </div>
@@ -178,8 +185,10 @@ export function Plugins() {
         <dl className="details">
           <div><dt>回滚点</dt><dd>{new Date(rollback.plugin.rollback!.createdAt).toLocaleString()}</dd></div>
           <div><dt>旧版权限</dt><dd>{rollback.plugin.rollback!.permissions.map(k=>permissions[k]).join('、') || '无'}</dd></div>
+          <NetworkDetails policy={rollback.plugin.rollback!.network}/>
         </dl>
         <p>恢复更新前的代码、数据、设置和仍在使用的磁贴配置。保留当前布局和启停状态。</p>
+        {rollback.plugin.manifest.network && <p>回滚将清除当前凭据和会话。</p>}
         <div className="warning"><ShieldAlert size={20}/><span>此后写入的插件数据会被替换。操作前会自动备份当前库，覆盖上一次自动备份。</span></div>
         {error && <p className="error" role="alert">{error}</p>}
       </div>
@@ -198,6 +207,7 @@ export function Plugins() {
     </Modal>}
     {removing && <Modal title={'卸载「' + removing.manifest.name + '」？'} close={close} busy={busy}>
       <div className="modal-body"><p>插件代码、回滚点和入口将移除，数据、设置和磁贴位置会保留。重新安装相同 ID 的兼容插件后可恢复。</p>
+        {removing.manifest.network && <p>本地凭据和登录会话将永久删除。</p>}
         {error && <p className="error" role="alert"><CircleAlert size={16}/>{error}</p>}</div>
       <footer className="modal-footer">
         <button className="btn" disabled={busy} onClick={close}>取消</button>

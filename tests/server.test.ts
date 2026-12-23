@@ -1,4 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
+import { createServer, request as httpRequest, type IncomingMessage } from 'node:http'
+import https from 'node:https'
+import dns from 'node:dns/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { WebSocketServer } from 'ws'
+import { validAddress } from '../apps/server/network.ts'
 import { parseManifest } from '../apps/server/validation.ts'
 import test from 'node:test'
 import type { TestContext } from 'node:test'
@@ -10,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { zipSync, strToU8 } from 'fflate'
 import { buildServer } from '../apps/server/app.ts'
 import { API, firstSpace } from '../packages/protocol/index.ts'
-import type { Instance, Manifest } from '../packages/protocol/index.ts'
+import type { Instance, Manifest, PluginInfo } from '../packages/protocol/index.ts'
 
 const example = readFileSync('dist/example.zip')
 const headers = { 'x-pc-client': '1' }
@@ -52,6 +58,356 @@ test('同一数据目录只允许一个服务运行，关闭后锁自动释放',
   const next = await buildServer(options)
   await next.close()
   tmp.remove()
+})
+
+test('定时提醒与操作原子提交，停用暂停、重启恢复、替换取消和备份校验',async t=>{
+  const {api,install,app,restart}=await setup(t)
+  const m:Manifest={...original,id:'demo.remind',permissions:['reminders'],contributes:{
+    actions:[{...fetchCap,risk:'write'}],pages:[{id:'main',title:'详情'}]
+  }}
+  await install(pack(m,`
+    export const actions={sync(input,{remind,cancelReminder}){
+      if(input.cancel)cancelReminder(input.id)
+      else remind(input.id,input.at,{title:input.title,type:'message',page:input.page||'main',ref:'a/b'})
+      if(input.fail)throw Error('bad data')
+      return {}
+    }}`))
+  const path='/plugins/demo.remind'
+  const change=(input:object,status=200)=>api('POST',path+'/actions/sync',{id:'one',title:'通知',at:'2099-01-02T12:00:00Z',...input},status)
+  await change({fail:true},422)
+  await change({page:'bad'},400)
+  await change({at:'not-a-date'},400)
+  assert.deepEqual(await api('GET',path+'/reminders'),[])
+  await change({})
+  await change({title:'replacement'})
+  const list=await api('GET',path+'/reminders')
+  assert.equal(list.length,1)
+  assert.equal(list[0].event.title,'replacement')
+  const backup=(await app.inject({method:'GET',url:API+'/backup',headers})).rawPayload
+  const binary={'content-type':'application/octet-stream'}
+  await change({cancel:true})
+  assert.deepEqual(await api('GET',path+'/reminders'),[])
+  const preview=await api('POST','/backup/inspect',backup,200,binary)
+  await api('POST','/backup/restore',backup,200,{...binary,'x-pc-confirm':'restore','x-pc-digest':preview.digest,'x-pc-version':preview.version})
+  assert.deepEqual(await api('GET',path+'/reminders'),list)
+  await change({at:new Date(Date.now()+500).toISOString()})
+  await api('PUT',path+'/enabled',{enabled:false})
+  await restart()
+  await new Promise(r=>setTimeout(r,1100))
+  assert.deepEqual(await api('GET','/events'),[])
+  await api('PUT',path+'/enabled',{enabled:true})
+  await eventually(async()=>(await api('GET','/events')).length===1)
+  assert.deepEqual(await api('GET',path+'/reminders'),[])
+  assert.equal((await api('GET','/events'))[0].page,'main')
+})
+
+test('插件服务仅开放授权的资源和文件，检查双方摘要、Agent、停用和诊断脱敏',async t=>{
+  const {api,install,restart}=await setup(t)
+  const provider:Manifest={...original,id:'demo.provider',permissions:['files','storage'],contributes:{
+    resources:[fetchCap],actions:[{...fetchCap,risk:'write'}],services:[
+      {id:'report',title:'摘要',resource:'sync'},{id:'doc',title:'文档',file:'out/a.txt'}]
+  }}
+  const consumer:Manifest={...original,id:'demo.consumer',permissions:[],contributes:{
+    resources:[fetchCap],imports:[
+      {id:'summary',plugin:provider.id,service:'report'},{id:'attachment',plugin:provider.id,service:'doc'}]
+  }}
+  for(const item of [{file:'../secret'},{file:'cache/data'},{resource:'absent'},{resource:'sync',file:'a'}]) {
+    assert.throws(()=>parseManifest({...provider,contributes:{...provider.contributes,services:[{id:'invalid',title:'错误',...item}]}}))
+  }
+  const code=`
+    export const actions={async sync(_,{data,files}){
+      data.value='private-data'
+      await files.write('out/a.txt','first-file')
+      await files.write('secret.txt','hidden-file')
+      return {}
+    }}
+    export const resources={sync(input,{data,services}){return {value:data.value,n:input.n,recursive:!!services}}}`
+  const pk=await install(pack(provider,code))
+  const base='/plugins/'+provider.id
+  const path='/plugins/'+consumer.id
+  await api('POST',base+'/actions/sync',{})
+  const state=await install(pack(consumer,`
+    export const resources={async sync(input,{services}){
+      try {
+        if(input.file)return {text:await services.readFile('attachment',{offset:6,length:4,path:'secret.txt'})}
+        return await services.call(input.key||'summary',{n:2})
+      }catch(e){return {error:e.code}}
+    }}`))
+  const read=async(input:object={},agent=false)=>(await api('POST',path+'/resources/sync',input,200,agent?{'x-pc-agent':'1'}:{})).result
+  const info=async()=>api('GET',path+'/diagnostics')
+  const grant=(id:string)=>({id,consumer:state.plugins.find((p:PluginInfo)=>p.manifest.id===consumer.id).digest,provider:pk.plugins[0].digest})
+  const links=[grant('summary'),grant('attachment')]
+  const apply=async(where:string,change:object,status=200)=>api('PUT',where+'/permissions',{...await api('GET',where+'/permissions'),...change},status,{'x-pc-confirm':'permissions'})
+  assert.equal((await read()).error,'SERVICE_DENIED')
+  assert.equal((await info()).dependencies[0].status,'unlinked')
+  await apply(path,{links:[{...links[0],provider:'0'.repeat(64)}]},409)
+  await apply(path,{links})
+  await restart()
+  assert.deepEqual(await read(),{value:'private-data',n:2,recursive:false})
+  assert.deepEqual(await read({file:true}),{text:'file'})
+  assert.equal((await read({key:'secret'})).error,'SERVICE_DENIED')
+  const stats=await info()
+  assert.ok(stats.calls>=4)
+  assert.equal(stats.dependencies[0].status,'ready')
+  assert.ok(!JSON.stringify(stats).includes('private-data'))
+  await apply(base,{agent:[]})
+  assert.equal((await read({},true)).error,'AGENT_DENIED')
+  assert.equal((await read({file:true},true)).error,'AGENT_DENIED')
+  assert.equal((await read()).n,2)
+  await api('PUT',base+'/enabled',{enabled:false})
+  assert.equal((await read()).error,'SERVICE_UNAVAILABLE')
+  await api('PUT',base+'/enabled',{enabled:true})
+  await apply(path,{links:[]})
+  assert.equal((await read()).error,'SERVICE_DENIED')
+  await apply(path,{links})
+  const zip=pack({...provider,version:'2.0.0'},code)
+  const {digest}=await api('POST','/packages/inspect',zip)
+  const {revision}=await api('GET',base)
+  await api('POST','/packages/update',zip,200,{'x-pc-confirm':'update','x-pc-digest':digest,'x-pc-revision':String(revision)})
+  assert.equal((await read()).error,'SERVICE_DENIED')
+  await apply(path,{agent:[]})
+  await api('GET',path+'/diagnostics',undefined,403,{'x-pc-agent':'1'})
+})
+
+test('OAuth 登录只接受一次有效回调，PKCE 交换与过期令牌均留在宿主',async t=>{
+  if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
+  const {api,install,app}=await setup(t)
+  const m=connected('http://127.0.0.1:4000')
+  const auth='https://login.example.org'
+  const oauth={clientId:'demo',authorizeUrl:auth+'/authorize',tokenUrl:auth+'/token',scopes:['profile.read','data:read']}
+  m.network!.secrets![0].oauth=oauth
+  assert.throws(()=>parseManifest(m))
+  m.network!.origins.push(auth)
+  for (const tokenUrl of [auth+'/token?xyz','https://example.org/token','http://login.example.org/token']) {
+    const invalid=structuredClone(m)
+    invalid.network!.secrets![0].oauth!.tokenUrl=tokenUrl
+    assert.throws(()=>parseManifest(invalid))
+  }
+  const state=await install(pack(m,`
+    export const resources={sync(){return {}}}
+    export const actions={async sync(_,{network}){
+      try {return await network.request({url:'https://example.org/account',headers:{authorization:{secret:'token',prefix:'Bearer '}}})}
+      catch(e){return {error:e.code}}
+    }}`))
+  const token='demo-oauth-access-token'
+  let exchange=0,challenge='',redirect=''
+  const server=createServer(async(req,res)=>{
+    if(req.url==='/token'){
+      exchange++
+      assert.equal(req.method,'POST')
+      let body=''
+      for await(const chunk of req) body+=chunk
+      const form=new URLSearchParams(body)
+      assert.equal(form.get('code'),'unit-code')
+      assert.equal(form.get('redirect_uri'),redirect)
+      assert.equal(createHash('sha256').update(form.get('code_verifier')!).digest('base64url'),challenge)
+      return res.end(JSON.stringify({access_token:token,token_type:'Bearer',expires_in:3600,refresh_token:'unused'}))
+    }
+    assert.equal(req.headers.authorization,'Bearer '+token)
+    res.end('ok')
+  })
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const address=server.address()
+  assert.ok(address && typeof address==='object')
+  t.mock.method(https,'request',(url:URL,options:https.RequestOptions,cb:(res:IncomingMessage)=>void)=>
+    httpRequest({hostname:'127.0.0.1',port:address.port,path:url.pathname,method:options.method,headers:options.headers},cb))
+  t.mock.method(dns,'lookup',async()=>[{address:'8.8.8.8',family:4}])
+  const path='/plugins/demo.online',start=path+'/oauth/token'
+  const approval={'x-pc-confirm':'oauth','x-pc-digest':state.plugins[0].digest}
+  await api('POST',start,{},403)
+  await api('POST',start,{},403,{...approval,'x-pc-agent':'1'})
+  const login=async()=>{
+    const url=new URL((await api('POST',start,{},200,approval)).url)
+    assert.equal(url.origin,auth)
+    assert.equal(url.searchParams.get('scope'),'profile.read data:read')
+    assert.equal(url.searchParams.get('code_challenge_method'),'S256')
+    challenge=url.searchParams.get('code_challenge')!
+    redirect=url.searchParams.get('redirect_uri')!
+    assert.equal(new URL(redirect).hostname,'127.0.0.1')
+    return redirect+'?code=unit-code&state='+url.searchParams.get('state')
+  }
+  const callback=await login()
+  assert.equal((await fetch(callback+'wrong')).status,400)
+  assert.equal((await fetch(callback+'&code=again')).status,400)
+  assert.equal(exchange,0)
+  assert.equal((await fetch(callback)).status,200)
+  await assert.rejects(fetch(callback))
+  assert.equal(exchange,1)
+  const status=await api('GET',path+'/network')
+  assert.deepEqual(status.configured,['token'])
+  const read=async()=>(await api('POST',path+'/actions/sync',{},200,{'x-pc-confirm':'external'})).result
+  assert.equal((await read()).body,'ok')
+  assert.ok(!JSON.stringify(status).includes(token))
+  assert.ok(!(await app.inject({method:'GET',url:API+'/backup',headers})).rawPayload.includes(token))
+  const now=t.mock.method(Date,'now',()=>status.expires.token+1)
+  assert.equal((await read()).error,'SECRET_EXPIRED')
+  now.mock.restore()
+  const pending=await login()
+  const access=await api('GET',path+'/permissions')
+  await api('PUT',path+'/permissions',{...access,blockedOrigins:[auth]},200,{'x-pc-confirm':'permissions'})
+  await assert.rejects(fetch(pending))
+  await api('POST',start,{},403,approval)
+  assert.equal(exchange,1)
+})
+
+test('显式实时连接支持分段 UTF-8、跨块 SSE、双向 WebSocket 和访问控制',async t=>{
+  const {api,install}=await setup(t)
+  let closed=false
+  const server=createServer((req,res)=>{
+    if(req.url==='/live') {
+      res.on('close',()=>{closed=true})
+      res.write('正在推送')
+    } else if(req.url==='/sse') {
+      res.setHeader('content-type','text/event-stream; charset=utf-8')
+      res.write(':ping\r\nid: 7\r\nevent: update\r\ndata: 一\r')
+      setTimeout(()=>res.end('\ndata: 二\r\n\r\ndata: 三\n\n'),30)
+    } else {
+      const chunk=Buffer.from('你好吗')
+      res.write(chunk.subarray(0,2))
+      setTimeout(()=>res.end(chunk.subarray(2)),30)
+    }
+  })
+  const ws=new WebSocketServer({server})
+  ws.on('connection',socket=>socket.on('message',text=>socket.send('echo '+text)))
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(()=>{for(const c of ws.clients)c.terminate();ws.close();server.closeAllConnections();server.close()})
+  const a=server.address()
+  assert.ok(a && typeof a==='object')
+  const origin='http://127.0.0.1:'+a.port
+  const m=connected(origin)
+  const code=`
+    export const resources={sync(){return {}}}
+    export const actions={async sync({kind,url,once},{network}){
+      try {
+        const line=await network[kind]({url})
+        if(kind==='socket') await line.send('你好')
+        const parts=[]
+        for(;;){
+          const next=await line.read(500)
+          if(next===null)break
+          parts.push(next)
+          if(once)return {parts}
+        }
+        await line.close()
+        return {parts}
+      }catch(e){return {error:e.code}}
+    }}`
+  await install(pack(m,code))
+  const path='/plugins/demo.online'
+  const call=async(kind:string,url:string,once=false)=>(await api('POST',path+'/actions/sync',{kind,url,once},200,{'x-pc-confirm':'external'})).result
+  assert.equal((await call('stream',origin)).error,'NETWORK_DENIED')
+  await api('DELETE',path)
+  m.network!.realtime=true
+  await install(pack(m,code))
+  assert.equal((await call('stream',origin)).parts.join(''),'你好吗')
+  assert.deepEqual((await call('events',origin+'/sse')).parts,[
+    {id:'7',event:'update',data:'一\n二'},{id:'7',event:'message',data:'三'}])
+  assert.equal((await call('events',origin)).error,'NETWORK_PROTOCOL')
+  assert.deepEqual((await call('socket',origin.replace('http:','ws:'),true)).parts,['echo 你好'])
+  assert.equal((await call('socket','ws://127.0.0.1:1/')).error,'NETWORK_DENIED')
+  assert.deepEqual((await call('stream',origin+'/live',true)).parts,['正在推送'])
+  await eventually(async()=>closed)
+  closed=false
+  assert.equal((await call('stream',origin+'/live')).error,'NETWORK_TIMEOUT')
+  await eventually(async()=>closed)
+  assert.equal((await call('stream',origin)).parts.join(''),'你好吗')
+  const current=await api('GET',path+'/permissions')
+  await api('PUT',path+'/permissions',{...current,blockedOrigins:[origin]},200,{'x-pc-confirm':'permissions'})
+  assert.equal((await call('socket',origin.replace('http:','ws:'))).error,'NETWORK_DENIED')
+})
+
+test('封锁地址立即断开独立任务的推送流，单次任务超时不影响前台',async t=>{
+  const {api,install}=await setup(t)
+  let closed=false
+  const server=createServer((_req,res)=>{
+    res.writeHead(200,{'content-type':'text/event-stream'})
+    res.on('close',()=>{closed=true})
+    res.write('data: start\n\n')
+  })
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const address=server.address()
+  assert.ok(address && typeof address==='object')
+  const origin='http://127.0.0.1:'+address.port
+  const m=connected(origin)
+  m.network!.realtime=true
+  m.contributes={resources:[fetchCap],jobs:[{id:'sync',title:'订阅',network:true,intervalSeconds:300,timeoutSeconds:30}]}
+  await install(pack(m,`
+    export const resources={sync(){return {ok:true}}}
+    export const jobs={async sync(_,{network,progress}){
+      const feed=await network.events({url:'${origin}'})
+      await feed.read()
+      await progress(50)
+      await feed.read()
+      return []
+    }}`))
+  const path='/plugins/demo.online'
+  const status=async()=>(await api('GET','/jobs'))[0]
+  await eventually(async()=> (await status()).progress===50)
+  const current=await api('GET',path+'/permissions')
+  await api('PUT',path+'/permissions',{...current,blockedOrigins:[origin]},200,{'x-pc-confirm':'permissions'})
+  await eventually(async()=>closed && (await status()).cancelled)
+  assert.ok((await api('POST',path+'/resources/sync',{})).result.ok)
+  await api('DELETE',path)
+  m.contributes.jobs![0].timeoutSeconds=1
+  await install(pack(m,`
+    export const resources={sync(){return {ok:true}}}
+    export const jobs={async sync(){await new Promise(()=>{});return []}}`))
+  await eventually(async()=>!!(await status()).error)
+  assert.match((await status()).error,/超时/)
+  assert.ok((await api('POST',path+'/resources/sync',{})).result.ok)
+})
+
+test('独立任务进度、取消、临时写入隔离、并发冲突和原子提交',async t=>{
+  const {api,install}=await setup(t)
+  const m:Manifest={...original,id:'demo.long',permissions:['storage','database','files'],contributes:{
+    resources:[fetchCap],actions:[{...fetchCap,risk:'write'}],
+    jobs:[{id:'sync',title:'导入',timeoutSeconds:10,intervalSeconds:300}]
+  }}
+  const state=await install(pack(m,`
+    export const jobs={async sync(_,{data,db,files,progress}){
+      data.from='job'
+      await db.put('docs','item',{n:1})
+      await files.write('test.txt','ok')
+      if((await db.query('docs')).length!==1)throw Error('overlay')
+      await progress(45)
+      await new Promise(r=>setTimeout(r,600))
+      return [{type:'done',title:'已完成'}]
+    }}
+    export const resources={async sync(_,{data,db,files}){
+      return {data,item:await db.get('docs','item'),files:(await files.list()).length}
+    }}
+    export const actions={sync(_,{data}){data.from='foreground';return {}}}
+  `))
+  const path='/plugins/demo.long'
+  const status=async()=>(await api('GET','/jobs'))[0]
+  const read=async()=>(await api('POST',path+'/resources/sync',{})).result
+  const ready=()=>eventually(async()=>{const s=await status();return s.running && s.progress===45})
+  const headers={'x-pc-confirm':'run','x-pc-digest':state.plugins[0].digest}
+  const run=()=>api('POST',path+'/jobs/sync/run',{},200,headers)
+  await ready()
+  assert.deepEqual(await read(),{data:{},item:null,files:0})
+  const {runId}=await status()
+  const cancel=path+'/jobs/sync/cancel'
+  await api('POST',cancel,{runId},403)
+  await api('POST',cancel,{runId:'stale'},409,{'x-pc-confirm':'cancel'})
+  await api('POST',cancel,{runId},200,{'x-pc-confirm':'cancel','x-pc-agent':'1'})
+  await eventually(async()=>!(await status()).running)
+  assert.ok((await status()).cancelled)
+  assert.deepEqual(await read(),{data:{},item:null,files:0})
+  await api('POST',path+'/jobs/sync/run',{},403,{...headers,'x-pc-agent':'1'})
+  await run()
+  await ready()
+  await api('POST',path+'/actions/sync',{})
+  await eventually(async()=>!(await status()).running)
+  assert.match((await status()).error,/数据已更改/)
+  assert.deepEqual(await read(),{data:{from:'foreground'},item:null,files:0})
+  await run()
+  await eventually(async()=>!(await status()).running)
+  assert.equal((await status()).progress,100)
+  assert.deepEqual(await read(),{data:{from:'job'},item:{n:1},files:1})
+  assert.equal((await api('GET','/events')).length,1)
 })
 
 const todoZip = readFileSync('dist/standard/todo.zip')
@@ -256,6 +612,166 @@ test('Vite 与生产环境均可加载插件模块，不依赖 URL 的查询串'
 const original: Manifest = JSON.parse(readFileSync('plugins/quick-notes/manifest.json', 'utf8'))
 const pack = (manifest: Manifest, backend = 'export const actions = {}', name = 'backend.mjs') =>
   Buffer.from(zipSync({ 'manifest.json': strToU8(JSON.stringify(manifest)), [name]: strToU8(backend), 'frontend.mjs': strToU8('export default () => ({})') }))
+
+const fetchCap={id:'sync',title:'同步',description:'测试同步',inputSchema:{type:'object'},outputSchema:{type:'object'}}
+function connected(origin:string):Manifest {
+  return {...original,id:'demo.online',permissions:['network','secrets'],
+    network:{origins:['https://example.org'],localOrigins:[origin],secrets:[{id:'token',title:'令牌',origin:'https://example.org'}]},
+    contributes:{resources:[fetchCap],actions:[{...fetchCap,risk:'external'}]}}
+}
+
+test('联网清单严格区分公网、本机地址、特殊网段和凭据来源',()=>{
+  for (const name of ['127.0.0.1','::1','::ffff:127.0.0.1','10.2.3.4','172.16.5.5','192.168.1.1','169.254.169.254','fc00::1','224.0.0.1','0.0.0.0']) {
+    assert.equal(validAddress(name),false)
+  }
+  assert.equal(validAddress('8.8.8.8'),true)
+  const m=connected('http://127.0.0.1:4000')
+  parseManifest(m)
+  for (const address of ['http://127.0.0.1','https://localhost','http://0x7f000001','https://demo:pass@example.org','https://*.com','https://example.org/abc','http://[::1]','file:///tmp']) {
+    assert.throws(()=>parseManifest({...m,network:{...m.network,origins:['https://example.org',address]}}),address)
+  }
+  assert.throws(()=>parseManifest({...m,permissions:['secrets']}))
+  assert.throws(()=>parseManifest({...m,permissions:['network']}))
+  assert.throws(()=>parseManifest({...m,network:{...m.network,localOrigins:['http://169.254.169.254']}}))
+})
+
+test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复独立会话，撤销中止在途请求',async t=>{
+  if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
+  let started!:()=>void
+  const slow=new Promise<void>(r=>{started=r})
+  const server=createServer((req,res)=>{
+    if (req.url==='/wait') {started();return}
+    if (req.url==='/timeout') return
+    if (req.url==='/large') return res.end(Buffer.alloc(2100000))
+    if (req.url==='/deny') return res.writeHead(302,{location:'https://invalid.test/path'}).end()
+    if (req.url==='/login') return res.writeHead(302,{'set-cookie':'id=sample-cookie-123; HttpOnly; Path=/',location:'/check'}).end()
+    if (req.url==='/echo?q=ok') {
+      let raw=''
+      req.on('data',chunk=>raw+=chunk)
+      req.on('end',()=>res.end(req.method+' '+raw))
+      return
+    }
+    res.end(req.headers.cookie==='id=sample-cookie-123'?'signed':'guest')
+  })
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const address=server.address()
+  assert.ok(address && typeof address==='object')
+  const origin='http://127.0.0.1:'+address.port
+  const m=connected(origin)
+  const source=`
+    export const resources={sync(_,ctx){return {network:!!ctx.network}}}
+    export const actions={async sync(input,{network}){
+      if(input.clear){await network.clearSession(input.clear);return {}}
+      return await network.request(input)
+    }}
+  `
+  const {api,install,restart}=await setup(t)
+  const path='/plugins/'+m.id
+  const installed=await install(pack(m,source))
+  const revision=installed.plugins[0].revision
+  const secret={revision,key:'token',value:'sample-secret-123'}
+  const confirm={'x-pc-confirm':'vault'}
+  await api('PUT',path+'/vault',secret,403,{...confirm,'x-pc-agent':'1'})
+  await api('PUT',path+'/vault',secret,403)
+  const saved=await api('PUT',path+'/vault',secret,200,confirm)
+  assert.ok(!JSON.stringify(saved).includes(secret.value))
+  assert.deepEqual((await api('GET',path+'/network')).configured,['token'])
+  assert.equal((await api('POST',path+'/resources/sync',{})).result.network,false)
+  await api('POST',path+'/actions/sync',{url:origin},403)
+  const call=async(url:string,extra:object={},status=200)=>api('POST',path+'/actions/sync',{url:origin+url,...extra},status,{'x-pc-confirm':'external'})
+  assert.equal((await call('/echo',{query:{q:'ok'},form:{key:'a b'},method:'POST'})).result.body,'POST key=a+b')
+  assert.equal((await call('/login',{session:'main'})).result.body,'signed')
+  assert.equal((await call('/check',{session:'other'})).result.body,'guest')
+  const stateBefore=await api('GET','/state')
+  assert.ok(!JSON.stringify(stateBefore).includes('sample-cookie-123'))
+  await restart()
+  assert.equal((await call('/check',{session:'main'})).result.body,'signed')
+  assert.equal((await api('GET',path+'/network')).sessions,1)
+  await call('/',{clear:'main'})
+  assert.equal((await call('/check',{session:'main'})).result.body,'guest')
+  for (const [url,args] of [['/deny',{}],['/large',{}],['/timeout',{timeoutMs:120}],['/',{headers:{cookie:'bad'}}],['/',{headers:{authorization:{secret:'token'}}}]] as const)
+    await call(url,args,422)
+  assert.equal((await call('/deny',{redirect:'manual'})).result.status,302)
+  const access=await api('GET',path+'/permissions')
+  const pending=call('/wait',{},409)
+  await slow
+  await api('PUT',path+'/permissions',{...access,blockedOrigins:[origin]},200,{'x-pc-confirm':'permissions'})
+  assert.equal((await pending).error.code,'NETWORK_CANCELLED')
+  assert.deepEqual((await api('POST',path+'/actions/sync/preview',{})).networkOrigins,['https://example.org'])
+  await call('/check',{},422)
+  const state=await api('GET',path+'/network')
+  assert.ok(state.log.length>0 && !JSON.stringify(state).includes('/wait'))
+  const current=await api('GET',path+'/permissions')
+  await api('PUT',path+'/permissions',{...current,revoked:['network']},200,{'x-pc-confirm':'permissions'})
+  assert.equal((await api('GET',path)).enabled,false)
+  await api('PUT',path+'/enabled',{enabled:true},403)
+  await api('DELETE',path)
+  await install(pack(m,source))
+  assert.deepEqual((await api('GET',path+'/network')).configured,[])
+})
+
+test('联网凭据只在宿主注入，拒绝凭据回显、混合 DNS 和超时解析',async t=>{
+  if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
+  const {api,install}=await setup(t)
+  const m=connected('http://127.0.0.1:4000')
+  await install(pack(m,`
+    export const resources={sync(){return {}}}
+    export const actions={async sync(input,ctx){
+      try {return await ctx.network.request({url:'https://example.org/'+input.path,timeoutMs:input.timeout,
+        headers:{authorization:{secret:'token',prefix:'Bearer '}}})}
+      catch(e){return {code:e.code}}
+    }}
+  `))
+  const token='unit-test-token-value'
+  const path='/plugins/demo.online'
+  const send=async (url:string,timeout=3000)=>(await api('POST',path+'/actions/sync',{path:url,timeout},200,{'x-pc-confirm':'external'})).result
+  assert.equal((await send('missing')).code,'SECRET_MISSING')
+  const {revision}=await api('GET',path+'/permissions')
+  await api('PUT',path+'/vault',{revision,key:'token',value:token},200,{'x-pc-confirm':'vault'})
+  let calls=0
+  const server=createServer((req,res)=>{
+    calls++
+    assert.equal(req.headers.authorization,'Bearer '+token)
+    res.end(req.url==='/echo'?token:'ok')
+  })
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const a=server.address()
+  assert.ok(a && typeof a==='object')
+  // Replace the transport at the last boundary. The test never connects to the public address.
+  t.mock.method(https,'request',(url:URL,options:https.RequestOptions,cb:(res:IncomingMessage)=>void)=>{
+    assert.equal(options.rejectUnauthorized,true)
+    return httpRequest({hostname:'127.0.0.1',port:a.port,path:url.pathname,headers:options.headers},cb)
+  })
+  const publicIp={address:'8.8.8.8',family:4}
+  const resolve=t.mock.method(dns,'lookup',async()=>[publicIp])
+  assert.equal((await send('success')).body,'ok')
+  assert.equal((await send('echo')).code,'NETWORK_SENSITIVE')
+  resolve.mock.mockImplementation(async()=>[publicIp,{address:'127.0.0.1',family:4}])
+  assert.equal((await send('private')).code,'NETWORK_DENIED')
+  resolve.mock.mockImplementation(()=>new Promise<never>(()=>{}))
+  assert.equal((await send('hang',120)).code,'NETWORK_TIMEOUT')
+  assert.equal(calls,2)
+})
+
+test('联网任务按失败次数退避，存储与普通备份均不含明文密钥',async t=>{
+  if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
+  const {app,api,install}=await setup(t)
+  const m=connected('http://127.0.0.1:3001')
+  m.contributes={jobs:[{id:'fetch',title:'后台更新',network:true,intervalSeconds:1}]}
+  await install(pack(m,"export const jobs={async fetch(_,ctx){await ctx.network.request({url:'https://unlisted.test/'});return []}}"))
+  await eventually(async()=>!!(await api('GET','/jobs'))[0]?.runs)
+  const [status]=await api('GET','/jobs')
+  assert.equal(status.failures,1)
+  assert.match(status.error,/NETWORK_DENIED/)
+  assert.ok(Date.parse(status.nextRun)-Date.parse(status.lastRun)>=10000)
+  const key='sample-backup-secret-123'
+  await api('PUT','/plugins/demo.online/vault',{revision:1,key:'token',value:key},200,{'x-pc-confirm':'vault'})
+  const backup=await app.inject({method:'GET',url:API+'/backup',headers})
+  assert.equal(backup.statusCode,200)
+  assert.ok(!backup.rawPayload.includes(key))
+})
 
 test('示例包可独立替换、移除和恢复，损坏时不会误用旧版或影响首页', async t => {
   const tmp = mkdtempDisposableSync(join(tmpdir(), 'pc-example-'))

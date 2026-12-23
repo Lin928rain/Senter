@@ -1,5 +1,27 @@
 // The JSON contract is shared by the host, SDK and Agent client. No Node or DOM dependency.
 export const API = '/api/v1'
+export const PACKAGE_MIB = 16
+export const MAX_FILE = 16 * 1024 * 1024
+export const STORAGE_QUOTA = 48 * 1024 * 1024
+export interface StorageUsage {
+  files:number
+  fileBytes:number
+  cacheBytes:number
+  records:number
+  recordBytes:number
+  quota:number
+}
+export type FileInfo = { path:string; size:number; updatedAt:string }
+export interface RecordOptions { index?:string; text?:string }
+export interface RecordQuery {
+  prefix?:string
+  index?:string
+  search?:string
+  descending?:boolean
+  limit?:number
+  offset?:number
+}
+export type StoredRecord = { key:string; value:Data; index:string; updatedAt:string }
 export const COLUMNS = 24
 export const MAX_ROWS = 500
 export const MAX_WIDGETS = 100
@@ -27,6 +49,7 @@ export interface McpConfig {
   mcpServers:{'personal-center':{command:string;args:string[];env:{PC_PORT:string}}}
 }
 export interface AgentPreview {
+  networkOrigins?:string[]
   pluginId:string
   kind:'actions'|'commands'
   key:string
@@ -44,6 +67,8 @@ export interface Action extends Capability {
   risk: 'write' | 'destructive' | 'external' | 'system'
 }
 export interface Page {
+  keepAlive?:boolean
+  fullscreen?:boolean
   id: string
   title: string
   navigation?: boolean
@@ -64,14 +89,35 @@ export interface Widget {
   config?: Field[]
   resource?: string
 }
-export interface Job { id: string; title: string; intervalSeconds: number }
+export interface Job { id: string; title: string; intervalSeconds: number; network?: boolean; timeoutSeconds?:number }
 export interface JobStatus extends Job {
+  runId?:string
+  progress?:number
+  startedAt?:string
+  cancelled?:boolean
   pluginId: string
   runs: number
+  running?: boolean
+  failures?: number
+  nextRun?: string
+  lastSuccess?: string
   lastRun?: string
   error?: string
 }
-export interface JobEvent { type: string; title: string; body?: string; ref?: string }
+export interface JobEvent { type: string; title: string; body?: string; ref?: string; page?:string }
+export type Reminder={id:string;at:string;event:JobEvent}
+export type ReminderChange=Reminder|{id:string;at:null}
+export type Service={id:string;title:string} & ({resource:string;file?:never}|{file:string;resource?:never})
+export type ServiceImport={id:string;plugin:string;service:string}
+export type ServiceLink={id:string;consumer:string;provider:string}
+export interface TraceEntry {time:string;kind:string;key:string;ms:number;code:string}
+export interface Diagnostics {
+  recent:TraceEntry[]
+  calls:number
+  failures:number
+  meanMs:number
+  dependencies:(ServiceImport & {status:'missing'|'inactive'|'unlinked'|'ready'})[]
+}
 export interface EventType { id:string; title:string }
 export interface RuleSpec {
   name:string
@@ -132,12 +178,12 @@ export interface BackupPreview {
   events: number
   automations: number
   retained: number
-  plugins: (Pick<Manifest,'id'|'name'|'version'|'permissions'> & { enabled: boolean })[]
+  plugins: (Pick<Manifest,'id'|'name'|'version'|'permissions'|'network'> & { enabled: boolean })[]
 }
 export interface PackagePreview {
   manifest: Manifest
   digest: string
-  current?: { version: string; revision: number; permissions: Manifest['permissions'] }
+  current?: { version: string; revision: number; permissions: Manifest['permissions']; network?:NetworkPolicy }
   dataVersion?: number
 }
 export interface SearchSource { id: string; title: string; page: string }
@@ -167,7 +213,28 @@ export interface SearchResponse {
   issues: { pluginId: string; source: string; message: string }[]
   more: boolean
 }
+export interface SecretField {
+  id:string
+  title:string
+  origin:string
+  oauth?:{authorizeUrl:string;tokenUrl:string;clientId:string;scopes:string[]}
+}
+export interface NetworkPolicy {
+  realtime?:boolean
+  origins:string[]
+  localOrigins?:string[]
+  secrets?:SecretField[]
+}
+export function origins(policy?: NetworkPolicy) {
+  return [...(policy?.origins ?? []), ...(policy?.localOrigins ?? [])]
+}
+export function allowedOrigins(info:PluginInfo) {
+  return origins(info.manifest.network).filter(o=>!info.access?.blockedOrigins?.includes(o))
+}
 export interface Manifest {
+  sandbox?:boolean
+  iconAsset?:string
+  network?:NetworkPolicy
   dataVersion?: number
   apiVersion: 1
   id: string
@@ -175,8 +242,10 @@ export interface Manifest {
   description: string
   version: string
   icon: IconName
-  permissions: ('storage' | 'network' | 'filesystem' | 'system')[]
+  permissions: ('storage' | 'files' | 'database' | 'network' | 'secrets' | 'filesystem' | 'system' | 'reminders')[]
   contributes: {
+    services?:Service[]
+    imports?:ServiceImport[]
     pages?: Page[]
     widgets?: Widget[]
     settings?: Field[]
@@ -190,7 +259,10 @@ export interface Manifest {
 }
 export type AgentGrant = 'read' | Action['risk']
 export interface PluginAccess {
-  revoked: ('storage' | 'system')[]
+  revoked: ('storage' | 'files' | 'database' | 'system' | 'network' | 'secrets' | 'reminders')[]
+  sandbox?:boolean
+  links?:ServiceLink[]
+  blockedOrigins?: string[]
   agent: AgentGrant[]
 }
 export type AccessUpdate = PluginAccess & {revision:number}
@@ -202,7 +274,7 @@ export function missingAccess(info:PluginInfo) {
 }
 export interface PluginInfo {
   access?: PluginAccess
-  rollback?: { version: string; createdAt: string; permissions: Manifest['permissions'] }
+  rollback?: { version: string; createdAt: string; permissions: Manifest['permissions']; network?:NetworkPolicy }
   manifest: Manifest
   digest: string
   enabled: boolean

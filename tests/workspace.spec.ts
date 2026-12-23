@@ -574,8 +574,8 @@ test('拖放本地插件包会检查文件类型、数量和大小，确认前�
   await expect(alert).toContainText('ZIP 格式')
   await drop('two.zip', 2)
   await expect(alert).toContainText('一次选择一个')
-  await page.locator('input[type=file]').setInputFiles({ name: 'large.zip', mimeType: 'application/zip', buffer: Buffer.alloc(4 * 1024 * 1024 + 1) })
-  await expect(alert).toContainText('4 MiB')
+  await page.locator('input[type=file]').setInputFiles({ name: 'large.zip', mimeType: 'application/zip', buffer: Buffer.alloc(16 * 1024 * 1024 + 1) })
+  await expect(alert).toContainText('16 MiB')
   const zip = readFileSync('dist/example.zip').toString('base64')
   await drop('sample.ZIP', 1, zip)
   await expect(page.getByRole('dialog')).toContainText('本地数据存储')
@@ -830,6 +830,147 @@ test('手机导航从零到五十个入口，支持搜索、替换、返回、�
     await page.reload()
     await expect(nav(page,'入口49')).toBeVisible()
   } finally {temp.remove()}
+})
+
+test('共享服务由使用方单独授权，网页开关与 CLI 调用一致',async({page,cli})=>{
+  const {manifest}=await cli('inspect','dist/example.zip')
+  const resource={id:'summary',title:'摘要',description:'读取摘要',inputSchema:{type:'object'},outputSchema:{type:'object'}}
+  async function addPlugin(id:string,name:string,contributes:object,backend:string) {
+    const bytes=zipSync({'manifest.json':strToU8(JSON.stringify({...manifest,id,name,contributes:{...contributes,resources:[resource]}})),'backend.mjs':strToU8(backend)})
+    await page.locator('input[type=file]').setInputFiles({name:id+'.zip',mimeType:'application/zip',buffer:Buffer.from(bytes)})
+    await button(page,'信任并安装').click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  await nav(page,'设置').click()
+  await addPlugin('demo.source','数据源',{services:[{id:'shared',title:'共享报表',resource:'summary'}]},
+    'export const resources={summary(){return {ok:true}}}')
+  await addPlugin('demo.reader','阅读器',{imports:[{id:'report',plugin:'demo.source',service:'shared'}]},
+    'export const resources={async summary(_,{services}){try{return await services.call("report")}catch{return {ok:false}}}}')
+  for (const on of [true,false]) {
+    await button(page,'阅读器权限').click()
+    await page.getByRole('switch',{name:'授权读取 report'}).click()
+    await button(page,'保存权限').click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect((await cli('read','demo.reader','summary')).result.ok).toBe(on)
+  }
+})
+
+test('隔离视图不能直接访问宿主，仍支持读写、定时通知、详情和诊断',async({page,cli})=>{
+  const bytes=unzipSync(readFileSync('dist/example.zip'))
+  const {manifest}=await cli('inspect','dist/example.zip')
+  const schema={inputSchema:{type:'object'},outputSchema:{type:'object'},title:'测试',description:'测试操作'}
+  bytes['manifest.json']=strToU8(JSON.stringify({...manifest,sandbox:true,permissions:['storage','reminders'],contributes:{
+    pages:[{id:'main',title:'隔离示例',navigation:true,resource:'value'}],
+    actions:[{id:'schedule',risk:'write',...schema}],resources:[{id:'value',...schema}]
+  }}))
+  bytes['backend.mjs']=strToU8(`
+    export const resources={value(_,{data}){return data}}
+    export const actions={schedule(_,{data,remind}){
+      data.value='已保存'
+      remind('alarm',new Date().toISOString(),{type:'message',title:'定时消息',page:'main',ref:'详情 & 一'})
+      return {}
+    }}`)
+  bytes['frontend.mjs']=strToU8(`
+    export default R=>({pages:{main({params,result,call,read}){
+      const [label,setLabel]=R.useState('')
+      let secure=false
+      try{window.parent.document.title}catch{secure=true}
+      return R.createElement('button',{onClick:async()=>{
+        await call('schedule')
+        setLabel((await read('value')).value)
+      }},params.ref||label||result.value||(secure?'框架隔离':'未隔离'))
+    }}})`)
+  await page.evaluate(()=>{
+    Object.defineProperty(window,'Notification',{value:class {
+      static permission='default'
+      static async requestPermission(){this.permission='granted';return this.permission}
+      constructor(title:string) {document.body.dataset.popup=title}
+    }})
+  })
+  await nav(page,'设置').click()
+  await page.locator('input[type=file]').setInputFiles({name:'sandbox.zip',mimeType:'application/zip',buffer:Buffer.from(zipSync(bytes))})
+  await expect(page.getByRole('dialog')).toContainText('强制隔离视图')
+  await button(page,'信任并安装').click()
+  await button(page,'随手记权限').click()
+  await expect(page.getByRole('switch',{name:'隔离视图'})).toBeDisabled()
+  await page.getByRole('switch',{name:'桌面通知'}).click()
+  await expect(page.getByRole('switch',{name:'桌面通知'})).toBeChecked()
+  await button(page,'取消').click()
+  await nav(page,'隔离示例').click()
+  const frame=page.frameLocator('iframe[sandbox]')
+  await expect(frame.getByText('框架隔离')).toBeVisible()
+  await frame.getByRole('button').click()
+  await expect(frame.getByText('已保存')).toBeVisible()
+  await expect(page.locator('body')).toHaveAttribute('data-popup',/定时消息/)
+  await nav(page,'通知').click()
+  await page.getByRole('link',{name:'打开详情'}).click()
+  await expect(frame.getByText('详情 & 一')).toBeVisible()
+  expect((await cli('diagnostics',manifest.id)).calls).toBeGreaterThan(1)
+  expect(await cli('reminders',manifest.id)).toEqual([])
+  await nav(page,'设置').click()
+  await button(page,'随手记权限').click()
+  await page.getByText('运行诊断').click()
+  await expect(page.getByText(/actions\/schedule/)).toBeVisible()
+})
+
+test('独立任务可查看进度、网页取消与重新执行、CLI 按运行编号取消',async ({page,cli})=>{
+  const bytes=unzipSync(readFileSync('dist/example.zip'))
+  const {manifest}=await cli('inspect','dist/example.zip')
+  bytes['manifest.json']=strToU8(JSON.stringify({...manifest,contributes:{
+    jobs:[{id:'import',title:'导入数据',intervalSeconds:300,timeoutSeconds:60}]
+  }}))
+  bytes['backend.mjs']=strToU8('export const jobs={async import(_,{progress}){await progress(42);await new Promise(()=>{});return []}}')
+  await nav(page,'设置').click()
+  await page.locator('input[type=file]').setInputFiles({name:'job.zip',mimeType:'application/zip',buffer:Buffer.from(zipSync(bytes))})
+  await expect(page.getByRole('dialog')).toContainText('最长 60 秒')
+  await button(page,'信任并安装').click()
+  await nav(page,'通知').click()
+  await expect(page.getByText('正在运行 · 42%')).toBeVisible()
+  page.on('dialog',dialog=>dialog.accept())
+  await button(page,'取消本次').click()
+  await expect(page.getByText('本次已取消')).toBeVisible()
+  await button(page,'立即运行').click()
+  await expect(page.getByText('正在运行 · 42%')).toBeVisible()
+  const [job]=await cli('jobs')
+  await cli('job','cancel',manifest.id,job.id,job.runId,'--confirm','cancel')
+  await expect(page.getByText('本次已取消')).toBeVisible()
+})
+
+test('网络地址预览、凭据写入、单独禁用地址及 CLI 状态互通',async ({page,cli})=>{
+  test.skip(process.platform!=='win32' && !process.env.PC_VAULT_KEY,'需要本机凭据库')
+  const bytes=unzipSync(readFileSync('dist/example.zip'))
+  const {manifest}=await cli('inspect','dist/example.zip')
+  const origin='https://example.org'
+  bytes['manifest.json']=strToU8(JSON.stringify({...manifest,permissions:['storage','network','secrets'],
+    network:{origins:[origin],realtime:true,secrets:[{id:'token',title:'访问令牌',origin},
+      {id:'account',title:'测试帐号',origin,oauth:{authorizeUrl:origin+'/authorize',tokenUrl:origin+'/token',clientId:'test',scopes:['profile']}}]}}))
+  await nav(page,'设置').click()
+  await page.locator('input[type=file]').setInputFiles({name:'online.zip',mimeType:'application/zip',buffer:Buffer.from(zipSync(bytes))})
+  const dialog=page.getByRole('dialog')
+  await expect(dialog).toContainText(origin)
+  await expect(dialog).toContainText('WebSocket')
+  await expect(dialog).toContainText('profile')
+  await button(page,'信任并安装').click()
+  await button(page,'随手记权限').click()
+  await page.context().route(origin+'/**',route=>route.fulfill({body:'mock login'}))
+  const waiting=page.context().waitForEvent('page')
+  await button(page,'授权登录').click()
+  const popup=await waiting
+  await popup.waitForURL(origin+'/authorize?**')
+  expect(new URL(popup.url()).searchParams.get('code_challenge_method')).toBe('S256')
+  await popup.close()
+  await button(page,'随手记权限').click()
+  await page.getByLabel('访问令牌',{exact:true}).fill('fake-test-token')
+  await button(page,'保存凭据').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await cli('network','personal.notes')).configured).toEqual(['token'])
+  await button(page,'随手记权限').click()
+  await expect(dialog).toContainText('已设置')
+  await expect(page.getByLabel('访问令牌',{exact:true})).toHaveValue('')
+  await page.getByRole('switch',{name:'允许访问 '+origin}).click()
+  await button(page,'保存权限').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await cli('permissions','personal.notes')).blockedOrigins).toEqual([origin])
 })
 
 test('插件更新可预览新增权限并回滚，网页与 CLI 导入导出互通',async ({page,cli})=>{

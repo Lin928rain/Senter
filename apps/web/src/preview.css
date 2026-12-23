@@ -1,4 +1,6 @@
 .lab { min-height:100dvh; background:var(--background); height:100dvh }
+.lab > details { padding:var(--s2) var(--gutter); border-bottom:1px solid var(--line); background:var(--surface); overflow-wrap:anywhere }
+.lab > details summary { color:var(--text); cursor:pointer; font-size:var(--sm) }
 .lab-line,.lab-sizes,.lab h1 { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s3) }
 .lab-line { padding:var(--s2) var(--gutter); border-bottom:1px solid var(--line); background:var(--surface) }
 .lab-line h1 { font-weight:600; overflow-wrap:anywhere; min-width:0 }

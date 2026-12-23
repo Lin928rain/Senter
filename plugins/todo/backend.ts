@@ -99,7 +99,7 @@ export const jobs: Backend['jobs'] = {
     for (const task of all(data)) {
       if (task.completedAt || task.notifiedAt || !task.remindAt || task.remindAt > now) continue
       task.notifiedAt = now
-      events.push({ type:'reminder', title:task.title, ref:task.id,
+      events.push({ type:'reminder', title:task.title, ref:task.id, page:'tasks',
         body:[task.project, task.dueAt && '截止于 ' + new Date(task.dueAt).toLocaleString('zh-CN')].filter(Boolean).join(' · ') })
       if (events.length === 32) break
     }

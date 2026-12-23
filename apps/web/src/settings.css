@@ -153,3 +153,6 @@ h3 small { margin-left:var(--s2); overflow-wrap:anywhere }
 .access .field + .panel-note { margin-top:var(--s1) }
 .access .warning { margin-top:var(--s2) }
 .access .switch:disabled { opacity:.5 }
+.vault-row { display:flex; flex-wrap:wrap; gap:var(--s2); align-items:end; margin:var(--s3) 0 }
+.vault-row .quick-field { flex:1 1 190px; min-width:0; margin:0 }
+.access details summary { cursor:pointer; color:var(--accent); font-size:var(--sm) }

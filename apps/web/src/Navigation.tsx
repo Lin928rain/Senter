@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Bell, Grid2X2, House, Pin, PinOff, Search, Settings } from 'lucide-react'
 import { active, type IconName } from '@pc/protocol'
 import { Mark, Modal, PluginIcon } from './components'
-import { pagePath, useSystem } from './system'
+import { assetUrl, pagePath, useSystem } from './system'
 
-type Entry = { path: string; title: string; icon: IconName; plugin: string; id: string }
+type Entry = { path: string; title: string; icon: IconName; plugin: string; id: string;src?:string }
 function read(key: string): string[] | null {
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? 'null')
@@ -17,12 +17,14 @@ function remember(key: string, paths: string[]) {
 const pinsKey = 'pc.pinned'
 const recentKey = 'pc.recent'
 
-export function Navigation({ route, all, home, settings, events, hasEvents }: {
+export function Navigation({ route:fullRoute, all, home, settings, events, hasEvents }: {
   route: string; all: boolean; home: boolean; settings: boolean; events: boolean; hasEvents: boolean
 }) {
   const { state } = useSystem()
-  const entries: Entry[] = state.plugins.filter(active).flatMap(({manifest:m}) =>
+  const route=fullRoute.split('?')[0]
+  const entries: Entry[] = state.plugins.filter(active).flatMap(({manifest:m,digest}) =>
     m.contributes.pages?.filter(p => p.navigation).map(p => ({
+      src:m.iconAsset?assetUrl(m.id,digest,m.iconAsset):undefined,
       path:pagePath(m.id,p.id), title:p.title, icon:m.icon, plugin:m.name, id:m.id
     })) ?? [])
   const unread = state.notifications?.length ?? 0
@@ -75,14 +77,14 @@ export function Navigation({ route, all, home, settings, events, hasEvents }: {
     else setReplace(entry)
   }
   const link = (e: Entry) => <a key={e.path} href={'#/'+e.path} title={e.title} aria-current={e.path === route ? 'page' : undefined}>
-    <PluginIcon name={e.icon}/><span>{e.title}</span></a>
+    <PluginIcon name={e.icon} src={e.src}/><span>{e.title}</span></a>
   const go = (path: string) => location.replace('#/' + path)
   function row(e: Entry, toggle = true) {
     const chosen = fixed.includes(e)
     const label = (chosen ? '取消固定 ' : '固定 ') + e.title
     return <div className="nav-row" key={e.path}>
       <a href={'#/'+e.path} onClick={event => { event.preventDefault(); go(e.path) }} aria-current={e.path === route ? 'page' : undefined}>
-        <PluginIcon name={e.icon} size={17}/><span>{e.title}</span></a>
+        <PluginIcon name={e.icon} src={e.src} size={17}/><span>{e.title}</span></a>
       {toggle && <button className="icon-btn" aria-pressed={chosen} aria-label={label} title={label} onClick={() => pin(e)}>
         {chosen ? <PinOff/> : <Pin/>}</button>}
     </div>
@@ -93,14 +95,14 @@ export function Navigation({ route, all, home, settings, events, hasEvents }: {
       <a href="#/" aria-current={home ? 'page' : undefined}><House/><span>首页</span></a>
       <div className="plugin-nav">{[...fixed,...others].map(link)}</div>
       <div className="shortcuts">{shortcuts.map(link)}</div>
-      {(entries.length > 0 || hasEvents) && <a className="directory-link" href={'#/all/'+route} aria-haspopup="dialog" aria-label="全部"
+      {(entries.length > 0 || hasEvents) && <a className="directory-link" href={'#/all/'+fullRoute} aria-haspopup="dialog" aria-label="全部"
         aria-current={all || (capacity >= 0 && !home && !settings && !shortcuts.some(e => e.path === route)) ? 'page' : undefined}>
         <Grid2X2/><span>全部</span>{badge}</a>}
       {hasEvents && <a className="event-link" href="#/events" aria-current={events ? 'page' : undefined} aria-label="通知" title={unread + ' 条未读通知'}>
         <Bell/><span>通知</span>{badge}</a>}
       <a href="#/settings" aria-current={settings ? 'page' : undefined}><Settings/><span>设置</span></a>
     </nav>
-    {all && <Modal title="全部" close={() => go(route)}>
+    {all && <Modal title="全部" close={() => go(fullRoute)}>
       <div className="directory">
         <label className="directory-search"><Search size={17}/><input type="search" placeholder="搜索插件或页面" aria-label="搜索插件或页面"
           value={query} onChange={e => { setQuery(e.target.value); setReplace(undefined) }}/></label>

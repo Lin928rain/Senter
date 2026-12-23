@@ -7,6 +7,17 @@
     "agent"
   ],
   "properties": {
+    "sandbox":{"type":"boolean"},
+    "links":{
+      "type":"array","maxItems":32,"uniqueItems":true,
+      "items":{"type":"object","additionalProperties":false,"required":["id","consumer","provider"],
+        "properties":{
+          "id":{"type":"string","pattern":"^[a-z][a-z0-9-]{0,47}$"},
+          "consumer":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+          "provider":{"type":"string","pattern":"^[a-f0-9]{64}$"}
+        }
+      }
+    },
     "revision": {
       "type": "integer",
       "minimum": 1,
@@ -18,9 +29,18 @@
       "items": {
         "enum": [
           "storage",
+          "reminders",
+          "files",
+          "database",
+          "network",
+          "secrets",
           "system"
         ]
       }
+    },
+    "blockedOrigins": {
+      "type":"array", "uniqueItems":true, "maxItems":256,
+      "items":{"type":"string","maxLength":300}
     },
     "agent": {
       "type": "array",

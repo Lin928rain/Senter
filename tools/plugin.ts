@@ -71,8 +71,10 @@ export async function pluginCommand(args:string[]) {
   if (command==='pack') return pack(path,extra)
   const archive = await bundle(path)
   const {manifest,digest}=archive.bundle
-  const result = {id:manifest.id,version:manifest.version,digest,bytes:archive.zip.length,typechecked:!!dir}
-  if (command==='check') return {...result,permissions:manifest.permissions,valid:true}
+  const result = {id:manifest.id,version:manifest.version,digest,bytes:archive.zip.length,typechecked:!!dir,
+    assets:Object.keys(archive.bundle.assets ?? {})}
+  if (command==='check') return {...result,permissions:manifest.permissions,valid:true,sandbox:!!manifest.sandbox,
+    services:manifest.contributes.services??[],imports:manifest.contributes.imports??[]}
   const { openPreview, testPlugin } = await import('./plugin-runner.ts')
   if (command==='test') return {...result,...await testPlugin(archive,dir)}
   const server = await openPreview(archive)

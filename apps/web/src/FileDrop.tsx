@@ -75,7 +75,7 @@ export function FileDrop({ inspect, busy, progress, error, backup = false }: {
         <strong>{pending ? (progress === 100 ? '正在检查'+label : '正在读取 ' + progress + '%') :
           drag === 'reject' ? '仅接受单个 '+format+' 文件' : drag === 'over' ? '松开以检查'+label :
           drag === 'window' ? '拖到此处检查' : <><span className="drop-desktop">拖放{label}到这里</span><span className="drop-touch">{backup ? '检查备份后再恢复' : '选择插件包'}</span></>}</strong>
-        <p>{backup ? 'PCBACKUP 格式，最大 128 MiB' : 'ZIP 格式，最大 4 MiB · 支持更新'}</p>
+        <p>{backup ? 'PCBACKUP 格式，最大 128 MiB' : 'ZIP 格式，最大 16 MiB · 支持更新'}</p>
       </div>
       <button className={backup ? 'btn' : 'btn primary'} disabled={busy} onClick={() => file.current?.click()}><FileUp/><span>{backup ? '选择备份文件' : '安装本地插件'}</span></button>
     </div>

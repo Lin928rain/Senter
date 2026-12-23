@@ -21,7 +21,7 @@ node apps/cli/main.ts plugin test plugins/reading/dist/reading.zip
 | plugin test 目录或ZIP | 在独立临时目录安装并运行可信插件，验证示例、后台任务首次运行及视图，退出后关闭服务并清理 |
 | plugin preview 目录或ZIP | 启动独立临时库，输出 JSON 里的 url、port 与包摘要。每次启动都从空库开始。修改源码后关闭并重开 |
 
-test 和 preview 在临时库、随机回环端口启动插件与后台任务。后端使用与生产相同的 [QuickJS 环境](plugin-api.md#10-权限与隔离)。源码打包会检查外部导入，运行验收才会实际加载入口。旧插件依赖原生 Node 模块时需先改写，不能通过声明 network 或 filesystem 取得本机访问。仅运行已审查的可信插件。网页预览使用宿主的 React、主题、动态加载和数据接口，入口仅在开发服务可用。
+test 和 preview 在临时库、随机回环端口启动插件与后台任务。后端使用与生产相同的 [QuickJS 环境](plugin-api.md#10-权限与隔离)。源码打包会检查外部导入，运行验收才会实际加载入口。旧插件依赖原生 Node 模块时需先改写，联网插件使用[宿主请求接口](network.md)。test 和 preview 禁用后端网络，联网任务在 test 中列入 skipped。独立任务使用 timeoutSeconds 单独指定执行时限，验收器会延长本地任务的等待时间。实时连接、撤权中断与 OAuth 回调请用临时服务、虚构凭据和本机模拟端点验证，示例见[服务端验收](../tests/server.test.ts)。私有文件和数据集合使用[应用插件 SDK](app-plugins.md)，后端不可访问任意本机路径。仅运行已审查的可信插件。默认网页预览使用宿主的 React、主题、动态加载和数据接口，入口仅在开发服务可用。
 
 ## 调试网页和 Agent
 
@@ -114,3 +114,7 @@ export const migrate: Backend['migrate'] = ({from,to,data,settings,widgets}) => 
 首次安装没有旧数据，不会调用 migrate。读取端要接受空 data。跨多个版本时在同一次调用中按顺序完成每一步。不要在迁移时产生外部副作用。
 
 单独的 plugin test 只验证全新临时库。升级验收另建临时库，装入旧包，用操作生成测试数据，在多个主页放置磁贴。按[维护命令](plugin-api.md#6-更新迁移与备份)预览和更新，检查设置、读写、磁贴、任务与重启，再回滚对比原值。还要验证停用、卸载后重装和迁移故意抛错。参考 [tests/maintenance.test.ts](../tests/maintenance.test.ts)。
+
+## 隔离与诊断
+
+新插件可在清单顶层声明 sandbox。打包工具会将动态模块合并到独立入口。plugin test 在框架内进行尺寸与交互检查，返回 diagnostics。临时库只装当前插件，其他插件的服务在 skipped 中列为 imports/别名。需要处理未安装、未授权与失效情况。服务联调另建临时数据目录，依次安装双方，核对权限、撤销和换包。plugin check 返回 sandbox、services 与 imports。plugin preview 的运行诊断和 CLI 共用[接口](plugin-api.md#16-隔离视图与诊断)。

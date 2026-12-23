@@ -8,7 +8,7 @@ export async function request(path: string, method = 'GET', body?: string | Buff
   if (body !== undefined) headers['content-type'] ??= typeof body === 'string' ? 'application/json' : 'application/zip'
   const response = await fetch('http://127.0.0.1:' + port + API + path, {
     method, headers, body: typeof body === 'string' ? body : body && new Uint8Array(body),
-    signal: AbortSignal.timeout(path.startsWith('/backup') ? 120_000 : 30_000), redirect: 'error'
+    signal: AbortSignal.timeout(path.startsWith('/backup') ? 120_000 : 70_000), redirect: 'error'
   })
   if (response.ok && response.headers.get('content-type')?.startsWith('application/octet-stream')) return Buffer.from(await response.arrayBuffer())
   const value = await response.json()

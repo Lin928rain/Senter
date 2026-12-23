@@ -19,6 +19,11 @@ const help = `Senter · 本地客户端
   pc automation pause <ID> <revision>
   pc automation resume|remove <ID> <revision> --confirm resume|remove
   pc jobs                                    后台任务运行状态
+  pc reminders <插件ID>                       尚未送达的定时提醒
+  pc diagnostics <插件ID>                     最近调用耗时、错误代码和服务依赖
+  pc job cancel <插件ID> <任务ID> <runId> --confirm cancel  取消本次独立任务
+  pc usage <插件ID>                          私有文件、缓存与数据库用量
+  pc network <插件ID>                        已配置凭据名称、会话数与最近联网记录
   pc events [插件ID]                         最近的站内事件
   pc ack <事件编号>                          标为已读
   pc search <关键词> [--scope all|content|commands] [--plugin 插件ID] [--limit 数量]
@@ -95,13 +100,19 @@ async function main(args: string[]) {
       const { manifest,enabled,error } = await request('/plugins/'+id(first))
       const capability = manifest.contributes[kind]?.find((a:{id:string})=>a.id===key)
       if (!capability) throw Object.assign(new Error('未声明该能力'),{code:'UNKNOWN_CAPABILITY'})
-      const info = {pluginId:first,enabled,error,kind,permissions:manifest.permissions}
+      const info = {pluginId:first,enabled,error,kind,permissions:manifest.permissions,network:manifest.network}
       if (command==='schema') return {...info,...capability}
       const {parseManifest,validatePayload}=await import('../server/validation.ts')
       const {checks}=parseManifest(manifest)
       validatePayload(checks.get(kind+'/'+key)!.input,JSON.parse(await json(args[4] ?? '{}')))
       return {...info,id:key,risk:capability.risk,valid:true,executed:false}
     }
+    case 'usage': return request('/plugins/'+id(first)+'/usage')
+    case 'diagnostics':case 'reminders':return request('/plugins/'+id(first)+'/'+command)
+    case 'job':
+      if (args.length!==7 || first!=='cancel' || args[5]!=='--confirm' || args[6]!=='cancel') throw new Error('取消独立任务需要 runId 和 --confirm cancel')
+      return request('/plugins/'+id(second)+'/jobs/'+id(args[3])+'/cancel','POST',JSON.stringify({runId:id(args[4])}),{'x-pc-confirm':'cancel'})
+    case 'network': return request('/plugins/'+id(first)+'/network')
     case 'permissions': {
       const path='/plugins/'+id(first)+'/permissions'
       if (args.length===2) return request(path)

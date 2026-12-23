@@ -9,6 +9,13 @@ import type { Bundle, inspect } from './packages.ts'
 import { type Checks, parseManifest, validAccess, validSearch, validateEvents, validateOptions, validatePayload, validateWidgets } from './validation.ts'
 import { AppError, ensure, messageOf } from './errors.ts'
 import { Runtime } from './runtime.ts'
+import { NetworkBroker } from './network.ts'
+import { Login } from './oauth.ts'
+import { Metrics } from './diagnostics.ts'
+import { checkReminders, validTarget } from './validation.ts'
+import type { Diagnostics, ServiceImport, ServiceLink } from '@pc/protocol'
+import type { ServiceBridge } from './runtime.ts'
+import { origins, allowedOrigins } from '@pc/protocol'
 import { search, type SearchRequest } from './search.ts'
 import { Store } from './store.ts'
 
@@ -20,25 +27,34 @@ interface InvocationOptions {
   agent?:boolean
 }
 
+interface Scheduled {
+  status: JobStatus
+  timer?:NodeJS.Timeout
+  tick:()=>Promise<void>
+  cancel?:()=>void
+}
 interface Installed {
+  metrics:Metrics
   info: PluginInfo
   bundle: Bundle
   checks: Map<string, Checks>
   runtime?: Runtime
-  jobs?: Map<string, { timer?: NodeJS.Timeout; status: JobStatus }>
+  network?: NetworkBroker
+  login?:Login
+  jobs?: Map<string,Scheduled>
 }
 
 function rollbackInfo(previous: SavedPlugin['previous']) {
   if (!previous) return
-  const { version,permissions } = previous.bundle.manifest
-  return {version,permissions,createdAt:previous.createdAt}
+  const { version,permissions,network } = previous.bundle.manifest
+  return {version,permissions,network,createdAt:previous.createdAt}
 }
 
 function candidate(bundle: Bundle, p: SavedPlugin): Installed {
   const {manifest,digest} = bundle
   const {enabled,settings,revision,previous} = p
   const info: PluginInfo = {manifest,digest,enabled,settings,revision,rollback:rollbackInfo(previous)}
-  return {info,bundle,checks:parseManifest(manifest).checks}
+  return {info,bundle,checks:parseManifest(manifest).checks,metrics:new Metrics()}
 }
 
 export class Registry {
@@ -46,23 +62,43 @@ export class Registry {
   private store: Store
   private installed = new Map<string, Installed>()
   private queues = new Map<string, Promise<void>>()
+  private background = new Map<string,Promise<void>>()
+  private observers=new Set<(version:string)=>void>()
   private closing = false
+  private alarm?:NodeJS.Timeout
+  private readers=0
   version = randomUUID()
 
-  constructor(dir: string) { this.store = new Store(dir) }
+  private offline:boolean
+  constructor(dir: string,offline=false) { this.store = new Store(dir); this.offline=offline }
 
-  private changed() { this.version = randomUUID() }
+  private changed() {
+    this.version = randomUUID()
+    for (const notify of this.observers) notify(this.version)
+  }
+
+  subscribe(notify:(version:string)=>void) {
+    this.observers.add(notify)
+    return ()=>this.observers.delete(notify)
+  }
 
   private async start(plugin: Installed) {
     ensure(!missingAccess(plugin.info),'请先恢复插件所需的权限',403,'PERMISSION_DENIED')
-    plugin.runtime = await Runtime.start(plugin.bundle, message => {
+    if (!this.offline && plugin.info.manifest.network) plugin.network ??= new NetworkBroker(plugin.info,this.store.vault)
+    plugin.runtime = await Runtime.start(plugin.bundle, this.store.privateData, message => {
       this.unschedule(plugin)
       plugin.info.error = message
       if (this.installed.get(plugin.info.manifest.id) === plugin) this.changed()
     })
   }
 
+  private cancelJobs(plugin: Installed) {
+    for (const job of plugin.jobs?.values() ?? []) job.cancel?.()
+  }
+
   private unschedule(plugin: Installed) {
+    plugin.login?.cancel()
+    this.cancelJobs(plugin)
     for (const job of plugin.jobs?.values() ?? []) clearTimeout(job.timer)
     plugin.jobs = undefined
   }
@@ -71,47 +107,129 @@ export class Registry {
     this.unschedule(plugin)
     const { manifest } = plugin.info
     if (this.closing || !active(plugin.info) || !manifest.contributes.jobs?.length) return
-    const jobs = plugin.jobs = new Map<string, { timer?: NodeJS.Timeout; status: JobStatus }>()
+    const jobs = plugin.jobs = new Map<string,Scheduled>()
     for (const spec of manifest.contributes.jobs) {
+      if (spec.network && !plugin.network) continue
       const status: JobStatus = { ...spec, pluginId: manifest.id, runs: 0 }
-      const job = { status, timer: undefined as NodeJS.Timeout | undefined }
-      jobs.set(spec.id, job)
       // Reschedule after completion. Queued work from a previous activation must never run.
       const tick = async () => {
+        if (plugin.jobs!==jobs || this.closing || status.running) return
+        if (this.restoring || (spec.timeoutSeconds && (this.background.has(manifest.id) || this.background.size>=4))) {
+          job.timer=setTimeout(tick,1000).unref()
+          return
+        }
+        status.running=true
+        delete status.nextRun
+        delete status.cancelled
+        delete status.progress
         try {
-          await this.serial(manifest.id, async () => {
+          if (spec.timeoutSeconds) {
+            const work=plugin.metrics.measure('jobs',spec.id,()=>this.runBackground(plugin,job,spec.timeoutSeconds!))
+            this.background.set(manifest.id,work)
+            try { await work } finally { this.background.delete(manifest.id) }
+          } else await this.serial(manifest.id, async () => {
             if (plugin.jobs !== jobs || this.closing) return
-            await this.runJob(plugin, spec.id)
-            delete status.error
+            await plugin.metrics.measure('jobs',spec.id,()=>this.runJob(plugin,status,plugin.runtime!))
           })
-        } catch (error) { status.error = messageOf(error) }
+          status.lastSuccess=new Date().toISOString()
+          status.failures=0
+          delete status.error
+        } catch (error) {
+          if (status.cancelled) delete status.error
+          else {
+            status.error = messageOf(error)
+            status.failures=(status.failures ?? 0)+1
+          }
+        } finally { status.running=false; delete status.runId; delete job.cancel }
         if (plugin.jobs !== jobs || this.closing) return
         status.runs++
         status.lastRun = new Date().toISOString()
-        job.timer = setTimeout(tick, spec.intervalSeconds * 1000).unref()
+        const seconds=spec.network && status.failures ?
+          Math.max(spec.intervalSeconds,Math.min(3600,Math.max(5,spec.intervalSeconds)*2**Math.min(10,status.failures))) : spec.intervalSeconds
+        status.nextRun=new Date(Date.now()+seconds*1000).toISOString()
+        job.timer = setTimeout(tick, seconds * 1000).unref()
       }
-      job.timer = setTimeout(tick, 0).unref()
+      const job:Scheduled={status,tick,timer:setTimeout(tick,0).unref()}
+      jobs.set(spec.id,job)
     }
   }
 
-  private async runJob({ runtime, info }: Installed, key: string) {
+  controlJob(id:string,key:string,mode:string,runId:unknown,digest:unknown,agent:boolean) {
+    this.writable()
+    if (agent) this.requireAgent(id,'write')
+    const plugin=this.get(id)
+    const job=plugin.jobs?.get(key)
+    ensure(job?.status.timeoutSeconds,'没有该独立任务',404,'NOT_FOUND')
+    if (mode==='cancel') {
+      ensure(job.cancel && job.status.runId===runId,'任务已结束或已重新开始',409,'CONFLICT')
+      job.cancel()
+    } else {
+      ensure(mode==='run' && !agent,'手动启动仅限本机网页',403,'AGENT_DENIED')
+      ensure(plugin.info.digest===digest,'插件已变更',409,'CONFLICT')
+      ensure(!job.status.running && !this.background.has(id) && this.background.size<4,'有其他任务正在运行',409,'BUSY')
+      clearTimeout(job.timer)
+      void job.tick()
+    }
+    return job.status
+  }
+
+  private async runBackground(plugin:Installed,job:Scheduled,seconds:number) {
+    const {status}=job
+    status.runId=randomUUID()
+    const storage=this.store.privateData.fork(status.runId)
+    status.startedAt=new Date().toISOString()
+    let worker:Runtime|undefined
+    job.cancel=()=>{
+      status.cancelled=true
+      worker?.stop()
+    }
+    try {
+      worker=await Runtime.start(plugin.bundle,storage,()=>{})
+      ensure(worker && !status.cancelled,'任务已取消')
+      await this.runJob(plugin,status,worker,storage,seconds)
+      status.progress=100
+    } finally {
+      worker?.stop()
+      storage.discard(status.pluginId)
+    }
+  }
+
+  private async runJob(plugin:Installed,status:JobStatus,runtime:Runtime,storage=this.store.privateData,seconds?:number) {
+    const {info,network}=plugin
+    const {id:key,network:online}=status
+    const revision=info.revision
     const id = info.manifest.id
     const writable = info.manifest.permissions.includes('storage')
     const data = writable ? this.store.data(id) : {}
-    const reply = await runtime!.call('jobs', key, {}, { data, settings: info.settings })
+    const reply = await runtime.call('jobs', key, {}, { data, settings: info.settings },online?network:undefined,
+      seconds?{timeout:seconds*1000,progress:n=>{status.progress=n}}:undefined,this.services(plugin))
+    const commit=()=>{
+      ensure(!status.cancelled && this.get(id)===plugin && info.revision===revision,'任务执行期间数据已更改，本次结果未保存',409,'CONFLICT')
+      this.commitJob(info,key,reply,data,storage)
+    }
+    if (seconds) await this.serial(id,commit)
+    else commit()
+  }
+
+  private commitJob(info:PluginInfo,key:string,reply:{output:string;data?:string;reminders?:string},data:Data,storage:Store['privateData']) {
+    const id=info.manifest.id
+    const writable=info.manifest.permissions.includes('storage')
     const events: unknown = JSON.parse(reply.output)
-    ensure(validateEvents(events), '无效的后台事件')
+    ensure(validateEvents(events) && events.every(e=>validTarget(info.manifest,e)), '无效的后台事件')
+    const reminders:unknown=JSON.parse(reply.reminders??'[]')
+    checkReminders(info.manifest,reminders)
     const changed = reply.data !== JSON.stringify(data)
-    if (!changed && !events.length) return
+    const privateChange=storage.dirty(id)
+    if (!changed && !privateChange && !events.length && !reminders.length) return
     if (changed) {
       ensure(writable, '插件未声明 storage 权限')
       const updated = JSON.parse(reply.data!)
       ensure(updated && typeof updated === 'object' && !Array.isArray(updated), '插件存储须为对象')
     }
     const triggers=events.filter(e=>info.manifest.contributes.events?.some(t=>t.id===e.type))
-    this.store.commitJob(id, key, events, info.revision, triggers, changed ? reply.data : undefined)
+    this.store.commitJob(id, key, events, info.revision, triggers, changed ? reply.data : undefined,storage,reminders)
     if(triggers.length) this.dispatch()
-    if (changed) info.revision++
+    if (changed || privateChange || reminders.length) info.revision++
     this.changed()
   }
 
@@ -125,7 +243,7 @@ export class Registry {
     await Promise.all(this.store.installed().map(async ({ bundle, enabled, settings, revision, previous }) => {
       const { manifest, digest } = bundle
       const info: PluginInfo = { manifest, digest, enabled, settings, revision, access:this.store.access(manifest.id), rollback:rollbackInfo(previous) }
-      const plugin: Installed = { info, bundle, checks: new Map() }
+      const plugin: Installed = { info, bundle, checks: new Map(), metrics:new Metrics() }
       this.installed.set(manifest.id, plugin)
       try {
         plugin.checks = parseManifest(manifest).checks
@@ -133,13 +251,28 @@ export class Registry {
       } catch (error) { info.error = messageOf(error) }
     }))
     this.dispatch()
+    this.alarm=setInterval(()=>{
+      if (this.closing || this.restoring) return
+      for (const [id,{info}] of this.installed) {
+        if (this.queues.has(id) || !active(info) || !info.manifest.permissions.includes('reminders')) continue
+        try { if (this.store.deliverDue(id)) this.changed() }
+        catch { /* Transaction rolled back. Retry on the next tick. */ }
+      }
+    },1000).unref()
+  }
+
+  reminders(id:string) {
+    this.get(id,false)
+    return this.store.reminders(id)
   }
 
   // Preserve call order within a plugin, but an unrelated slow plugin must not block the shell.
   private async serial<T>(id: string, run: () => Promise<T> | T): Promise<T> {
     this.writable()
     const before = this.queues.get(id) ?? Promise.resolve()
-    const result = before.then(run)
+    const result = before.then(run).finally(()=>{
+      if (this.store.privateData.dirty(id)) this.store.privateData.discard(id)
+    })
     const tail = result.then(() => {}, () => {})
     this.queues.set(id, tail)
     try { return await result }
@@ -174,7 +307,7 @@ export class Registry {
     const saved = this.store.saved(manifest.id)
     const current = saved?.bundle?.manifest
     return { manifest, digest, dataVersion:saved?.dataVersion,
-      current:current && {version:current.version, revision:saved!.revision, permissions:current.permissions} }
+      current:current && {version:current.version, revision:saved!.revision, permissions:current.permissions,network:current.network} }
   }
 
   backup(recovery = false) {
@@ -195,7 +328,8 @@ export class Registry {
     this.restoring = true
     const ready = new Map<string,Installed>()
     try {
-      await Promise.all([...this.queues.values(),this.delivering])
+      for (const plugin of this.installed.values()) {this.cancelJobs(plugin);plugin.login?.cancel()}
+      await Promise.allSettled([...this.queues.values(),...this.background.values(),this.delivering])
       this.unchanged(version)
       // Keep existing workers live until all replacement workers and the SQL transaction succeed.
       const boards = this.store.dashboards()
@@ -205,6 +339,7 @@ export class Registry {
         if (!p.bundle) continue
         const plugin = candidate(p.bundle,p)
         plugin.info.access=this.store.access(p.id)
+        delete plugin.info.access.links
         if (missingAccess(plugin.info)) plugin.info.enabled=p.enabled=false
         ready.set(p.id,plugin)
         if (p.enabled) await this.start(plugin)
@@ -264,8 +399,11 @@ export class Registry {
     const next: SavedPlugin = {
       id,bundle,enabled:action === 'install' || !!saved?.enabled,revision:(saved?.revision ?? 0)+1,dataVersion:to,
       data:rollback?.data ?? initial.data,settings:rollback?.settings ?? initial.settings,
-      previous:action === 'update' ? {...initial,bundle:saved!.bundle!,createdAt:new Date().toISOString()} : null
+      items:rollback?rollback.items:saved?.items,
+      reminders:rollback?rollback.reminders:saved?.reminders,
+      previous:action === 'update' ? {...initial,items:saved!.items,reminders:saved!.reminders,bundle:saved!.bundle!,createdAt:new Date().toISOString()} : null
     }
+    checkReminders(m,next.reminders??[],true)
     const plugin = candidate(bundle,next)
     plugin.info.access=this.store.access(id)
     const blocked=missingAccess(plugin.info)
@@ -277,7 +415,7 @@ export class Registry {
       let configs = rollback?.widgets ?? widgets
       if (saved && !rollback && to > from) {
         ensure(plugin.runtime, '缺少迁移处理器')
-        const reply = await plugin.runtime.migrate({...initial,from,to})
+        const reply = await plugin.metrics.measure('migration','migrate',()=>plugin.runtime!.migrate({...initial,from,to}))
         const migrated:unknown = JSON.parse(reply.output)
         checkMigration(migrated,initial)
         ensure(m.permissions.includes('storage') || !Object.keys(migrated.data).length, '迁移写入数据需要 storage 权限')
@@ -321,8 +459,13 @@ export class Registry {
     const old = this.installed.get(id)
     if (old) { this.unschedule(old); old.runtime?.stop() }
     this.installed.set(id,plugin)
+    this.refreshLinks()
     this.schedule(plugin)
     this.changed()
+  }
+
+  private refreshLinks() {
+    for (const [id,{info}] of this.installed) if (info.access?.links) info.access=this.store.access(id)
   }
 
   access(id:string) {
@@ -330,8 +473,178 @@ export class Registry {
     return {revision:info.revision,...info.access!}
   }
 
+  private matches(info:PluginInfo,spec:ServiceImport,target:PluginInfo,links:ServiceLink[]=info.access?.links??[]) {
+    return target.manifest.contributes.services?.some(s=>s.id===spec.service) &&
+      links.some(l=>l.id===spec.id && l.consumer===info.digest && l.provider===target.digest)
+  }
+
+  diagnostics(id:string,agent=false):Diagnostics {
+    const {info,metrics}=this.get(id,false)
+    const dependencies:Diagnostics['dependencies']=(info.manifest.contributes.imports??[]).map(spec=>{
+      const target=(!agent || this.allows(spec.plugin))?this.installed.get(spec.plugin)?.info:undefined
+      return {...spec,status:!target?.manifest.contributes.services?.some(s=>s.id===spec.service)?'missing':
+        !active(target)?'inactive':this.matches(info,spec,target)?'ready':'unlinked'}
+    })
+    return {...metrics.snapshot(),dependencies}
+  }
+
+  // Provider reads use a separate module and a clean overlay. No nested imports,
+  // cross-plugin queue locks or visibility into an in-progress write.
+  private services(plugin:Installed,agent=false):ServiceBridge|undefined {
+    const {info}=plugin
+    const imports=info.manifest.contributes.imports
+    if (!imports?.length) return
+    let count=0
+    return async (request,signal)=>{
+      const spec=imports.find(i=>i.id===request.id)
+      ensure(spec && !signal.aborted,'服务未声明',403,'SERVICE_DENIED')
+      const provider=this.installed.get(spec.plugin)
+      ensure(provider && this.matches(info,spec,provider.info),'服务未授权',403,'SERVICE_DENIED')
+      const service=provider.info.manifest.contributes.services!.find(s=>s.id===spec.service)!
+      const revision=provider.info.revision
+      const check=()=>{
+        ensure(!this.closing && !this.restoring && !signal.aborted && this.installed.get(info.manifest.id)===plugin &&
+          this.installed.get(spec.plugin)===provider && active(info) && active(provider.info) &&
+          this.matches(info,spec,provider.info) && provider.info.revision===revision,'服务状态已改变',409,'SERVICE_UNAVAILABLE')
+        if (agent) this.requireAgent(spec.plugin)
+      }
+      check()
+      ensure(++count<=32 && this.readers<4,'服务调用过多',429,'SERVICE_LIMIT')
+      const storage=this.store.privateData.fork(randomUUID())
+      const m=provider.info.manifest
+      return plugin.metrics.measure('imports',spec.id,async()=>{
+        if (service.file) {
+          ensure(request.op==='readFile','此服务仅共享文件')
+          return storage.invoke(m,false,JSON.stringify({area:'files',op:'get',key:service.file,options:request.options}))
+        }
+        const key=service.resource!
+        const checks=provider.checks.get('resources/'+key)!
+        const input=request.input
+        ensure(request.op==='call' && input && typeof input==='object' && !Array.isArray(input),'服务参数须为对象')
+        validatePayload(checks.input,input)
+        this.readers++
+        let worker:Runtime|undefined
+        const stop=()=>worker?.stop()
+        try {
+          worker=await Runtime.start(provider.bundle,storage,()=>{})
+          check()
+          signal.addEventListener('abort',stop,{once:true})
+          const reply=await worker!.call('resources',key,input as Data,{
+            data:m.permissions.includes('storage')?this.store.data(m.id):{},settings:provider.info.settings
+          })
+          check()
+          const result=JSON.parse(reply.output)
+          validatePayload(checks.output,result,true)
+          return result
+        } finally {
+          signal.removeEventListener('abort',stop)
+          stop()
+          this.readers--
+        }
+      })
+    }
+  }
+
+  networkStatus(id:string) {
+    const {network,info}=this.get(id,false)
+    ensure(info.manifest.network,'未声明网络地址')
+    const state=this.store.vault.load(id)
+    return {configured:Object.keys(state.secrets), expires:state.expires, sessions:new Set(Object.keys(state.jars).map(k=>k.split(' ')[0])).size,
+      log:network?.log ?? []}
+  }
+
+  usage(id:string) {
+    this.get(id,false)
+    return this.store.privateData.usage(id)
+  }
+
+  async files(id:string,digest:unknown,op:'list'|'read'|'upload'|'remove'|'clear',path:string,body?:unknown) {
+    return this.serial(id,()=>{
+      const {info}=this.get(id)
+      ensure(digest===info.digest,'插件已改变，请刷新后重试',409,'CONFLICT')
+      ensure(info.manifest.permissions.includes('files'),'未授予私有文件权限',403,'PERMISSION_DENIED')
+      const store=this.store.privateData
+      if (op==='list') return store.list(id,body)
+      if (op==='read') return store.download(id,path)
+      let result:unknown={}
+      if (op==='clear') {
+        this.store.clearCache(id,info.revision)
+      } else {
+        if (op==='remove') store.remove(id,path)
+        else {
+          ensure(Buffer.isBuffer(body),'需要二进制文件')
+          result=store.upload(id,path,body)
+        }
+        this.store.commitAction(id,info.revision,undefined,[])
+      }
+      info.revision++
+      this.changed()
+      return result
+    })
+  }
+
+  async login(id:string,key:string,digest:unknown) {
+    return this.serial(id,async()=>{
+      const plugin=this.get(id)
+      const {info,network}=plugin
+      ensure(info.digest===digest,'插件已更改，请重新打开权限设置',409,'CONFLICT')
+      const field=info.manifest.network?.secrets?.find(s=>s.id===key)
+      ensure(network && field?.oauth,'当前插件不支持此登录方式',403,'PERMISSION_DENIED')
+      const allowed=allowedOrigins(info)
+      ensure(allowed.includes(field.origin) && allowed.includes(new URL(field.oauth.tokenUrl).origin),'请先允许访问授权和接口地址',403,'PERMISSION_DENIED')
+      plugin.login?.cancel()
+      ensure([...this.installed.values()].filter(p=>p.login?.active).length<8,'同时授权的插件过多',429,'BUSY')
+      const login=plugin.login=new Login()
+      try {
+        return await login.start(field.oauth,network,(token,expires)=>this.serial(id,()=>{
+          ensure(this.get(id)===plugin && plugin.login===login && login.active,'授权已失效')
+          const state=this.store.vault.load(id)
+          state.secrets[key]=token
+          state.expires??={}
+          if (expires) state.expires[key]=expires
+          else delete state.expires[key]
+          state.jars={}
+          this.cancelJobs(plugin)
+          this.store.saveVault(id,info.revision,state)
+          info.revision++
+          this.changed()
+        }))
+      } catch (e) {login.cancel();throw e}
+    })
+  }
+
+  async configureVault(id:string, body:Record<string,unknown>) {
+    await this.serial(id,()=>{
+      const {info}=this.get(id,false)
+      const n=info.manifest.network
+      ensure(n && body && body.revision===info.revision,'插件已变化，请重新打开权限设置',409,'CONFLICT')
+      const state=this.store.vault.load(id)
+      if (body.clearSessions!==true) {
+        const key=body.key
+        const field=n.secrets?.find(s=>s.id===key)
+        ensure(typeof key==='string' && field,'凭据未声明')
+        ensure(!field.oauth || body.value===null,'请通过授权登录设置令牌')
+        if (state.expires) delete state.expires[key]
+        if (body.value===null) delete state.secrets[key]
+        else {
+          ensure(typeof body.value==='string' && body.value.length>0 && body.value.length<=4096,'凭据长度须为 1 至 4096 字符')
+          state.secrets[key]=body.value
+        }
+      }
+      state.jars={}
+      this.get(id,false).login?.cancel()
+      this.cancelJobs(this.get(id,false))
+      this.store.saveVault(id,info.revision,state)
+      info.revision++
+      this.changed()
+    })
+  }
+
   async setAccess(id:string,input:unknown) {
     ensure(validAccess(input),'无效的权限设置')
+    const existing=this.get(id,false)
+    if (input.revision===existing.info.revision && (input.revoked.length || input.blockedOrigins?.length ||
+      !input.agent.includes('external'))) existing.runtime?.cancelNetwork()
     await this.serial(id,()=>{
       const plugin=this.get(id,false)
       const {info}=plugin
@@ -340,9 +653,23 @@ export class Registry {
       ensure(!agent.length || agent.includes('read'),'开放操作前需要允许读取')
       ensure(revoked.every(key=>info.manifest.permissions.includes(key) || info.access!.revoked.includes(key)),
         '只能撤销已声明的权限')
-      const access={revoked,agent}
+      const blockedOrigins=input.blockedOrigins ?? info.access?.blockedOrigins
+      ensure(blockedOrigins?.every(o=>origins(info.manifest.network).includes(o) || info.access?.blockedOrigins?.includes(o)) ?? true,'只能停用已声明的地址')
+      const sandbox=input.sandbox??info.access?.sandbox
+      const links=input.links??info.access?.links
+      if (input.links) {
+        ensure(new Set(input.links.map(l=>l.id)).size===input.links.length,'重复的服务授权')
+        for (const link of input.links) {
+          const spec=info.manifest.contributes.imports?.find(i=>i.id===link.id)
+          const target=spec && this.installed.get(spec.plugin)
+          ensure(spec && target && this.matches(info,spec,target.info,[link]),'服务或包已改变，请重新核对',409,'CONFLICT')
+        }
+      }
+      const access={revoked,agent,...(blockedOrigins?.length?{blockedOrigins}:{}),...(sandbox?{sandbox}:{}),...(links?.length?{links}:{})}
       const enabled=info.enabled && !missingAccess({...info,access})
       this.store.setAccess(id,access,enabled,revision)
+      plugin.login?.cancel()
+      this.cancelJobs(plugin)
       if (!enabled) {
         this.unschedule(plugin)
         plugin.runtime?.stop()
@@ -358,6 +685,7 @@ export class Registry {
 
   async setEnabled(id: string, enabled: boolean) {
     ensure(typeof enabled === 'boolean', '缺少 enabled')
+    if (!enabled) this.installed.get(id)?.runtime?.cancelNetwork()
     await this.serial(id, async () => {
       const plugin = this.get(id, false)
       const info = plugin.info
@@ -378,9 +706,11 @@ export class Registry {
   }
 
   async uninstall(id: string) {
+    this.installed.get(id)?.runtime?.cancelNetwork()
     await this.serial(id, () => {
       const plugin = this.get(id, false)
       this.store.uninstall(id,plugin.info.revision)
+      this.refreshLinks()
       this.unschedule(plugin)
       plugin.runtime?.stop()
       this.installed.delete(id)
@@ -532,7 +862,7 @@ export class Registry {
         if (agent) this.requireAgent(id)
         ensure(!signal.aborted && runtime && snapshot.plugins.includes(info),'搜索已失效')
         const data = info.manifest.permissions.includes('storage') ? this.store.data(id) : {}
-        const reply = await runtime.call('search',source,{query,limit},{data,settings:info.settings})
+        const reply = await this.get(id).metrics.measure('search',source,()=>runtime.call('search',source,{query,limit},{data,settings:info.settings}))
         const items:unknown = JSON.parse(reply.output)
         ensure(validSearch(items) && items.length<=limit && new Set(items.map(i=>i.ref)).size===items.length,'搜索结果不符合规范')
         return items
@@ -577,17 +907,25 @@ export class Registry {
       for (const rule of automations) this.requireAgent(rule.target,'write')
     }
     return {pluginId:id,kind,key,action,title:def.title,description:def.description,risk:def.risk,input,
+      networkOrigins:def.risk==='external' && info.manifest.network?allowedOrigins(info):undefined,
       revision:info.revision,digest:info.digest,version:this.version,automations}
   }
 
   async invoke(id: string, kind: 'resources' | 'actions' | 'commands', key: string, input: Data, options:InvocationOptions={}) {
+    const plugin=this.installed.get(id)
+    const work=()=>this.execute(id,kind,key,input,options)
+    if (!plugin?.info.manifest.contributes[kind]?.some(entry=>entry.id===key)) return work()
+    return plugin.metrics.measure(kind,key,work)
+  }
+
+  private async execute(id:string,kind:'resources'|'actions'|'commands',key:string,input:Data,options:InvocationOptions) {
     const {confirmRisk,digest,delivery,version,agent}=options
     return this.serial(id, async () => {
       if (agent) {
         if (kind==='resources') this.requireAgent(id)
         else this.previewAction(id,kind,key,input,true)
       }
-      const { info, runtime, checks } = this.get(id)
+      const { info, runtime, checks, network } = this.get(id)
       if(delivery) this.checkDelivery(delivery)
       if(version!==undefined) this.unchanged(version)
       if(digest!==undefined || kind==='commands') ensure(digest===info.digest,'插件已变化，请重新预览',409,'CONFLICT')
@@ -604,9 +942,10 @@ export class Registry {
       }
       validatePayload(check.input, input)
       const writable = info.manifest.permissions.includes('storage')
+      const external=kind==='actions' && info.manifest.contributes.actions!.some(a=>a.id===key && a.risk==='external')
       const reply = await runtime.call(kind, key, input, {
         data: writable ? this.store.data(id) : {}, settings: info.settings
-      })
+      },external?network:undefined,undefined,this.services(this.get(id),agent))
       const output: Json = JSON.parse(reply.output)
       validatePayload(check.output, output, true)
       if (kind === 'actions') {
@@ -614,11 +953,13 @@ export class Registry {
         ensure(updated && typeof updated === 'object' && !Array.isArray(updated), '插件存储须为对象', 502, 'INVALID_OUTPUT')
         ensure(writable || reply.data === '{}', '插件未声明 storage 权限', 403, 'PERMISSION_DENIED')
         const events:unknown=reply.emitted ? JSON.parse(reply.emitted) : []
-        ensure(validateEvents(events) && events.every(e=>info.manifest.contributes.events?.some(t=>t.id===e.type)),
+        ensure(validateEvents(events) && events.every(e=>!e.page && info.manifest.contributes.events?.some(t=>t.id===e.type)),
           '插件发布了未声明或无效的事件',502,'INVALID_OUTPUT')
         if(delivery) this.checkDelivery(delivery)
         if (agent) this.previewAction(id,'actions',key,input,true)
-        this.store.commitAction(id,info.revision,writable?reply.data:undefined,events,delivery)
+        const reminders:unknown=JSON.parse(reply.reminders??'[]')
+        checkReminders(info.manifest,reminders)
+        this.store.commitAction(id,info.revision,writable?reply.data:undefined,events,delivery,reminders)
         if(events.length && !delivery) this.dispatch()
         info.revision++
         this.changed()
@@ -629,8 +970,9 @@ export class Registry {
 
   async close() {
     this.closing = true
-    for (const plugin of this.installed.values()) this.unschedule(plugin)
-    await Promise.all([...this.queues.values(),this.delivering])
+    clearInterval(this.alarm)
+    for (const plugin of this.installed.values()) { this.unschedule(plugin); plugin.runtime?.cancelNetwork() }
+    await Promise.allSettled([...this.queues.values(),...this.background.values(),this.delivering])
     for (const plugin of this.installed.values()) plugin.runtime?.stop()
     this.store.close()
   }

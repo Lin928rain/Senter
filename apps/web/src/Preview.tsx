@@ -5,6 +5,7 @@ import { Columns2, Moon, Sun, Settings2, RotateCw } from 'lucide-react'
 import { defaults, GAP, STEP, layoutFor, type Options, type Snapshot, type Widget } from '@pc/protocol'
 import { Fields, Modal, PluginIcon, SaveButton } from './components'
 import { PluginView } from './PluginView'
+import { DiagnosticsPanel } from './DiagnosticsPanel'
 import { messageOf, pluginPath, request, SystemContext, type System } from './system'
 import { applyPreferences, decodePreferences } from './theme'
 import { bindInteractions } from './motion'
@@ -50,6 +51,7 @@ function Lab({initial}:{initial:Snapshot}) {
     ...(defs.pages ?? []).map(def=>({key:'page/'+def.id,kind:'页面',def}))
   ]
   const [key,setKey]=useState(views[0]?.key)
+  const [query,setQuery]=useState('')
   const selected=views.find(v=>v.key===key)
   const widget = selected && 'size' in selected.def ? selected.def as Widget : undefined
   const reload=useCallback(async()=>setState(await request<Snapshot>('/state')),[])
@@ -60,7 +62,11 @@ function Lab({initial}:{initial:Snapshot}) {
   useLayoutEffect(()=>applyPreferences(preferences),[preferences])
   useEffect(()=>{
     function route(){
-      if (location.hash.startsWith('#/p/'+id+'/')) setKey('page/'+location.hash.split('/').at(-1))
+      if (location.hash.startsWith('#/p/'+id+'/')) {
+        const [page,params]=location.hash.slice(5+id.length).split('?')
+        setKey('page/'+page)
+        setQuery(params ?? '')
+      }
       if (location.hash==='#/settings/plugin/'+id) setConfigure(true)
       history.replaceState(null,'',location.pathname)
     }
@@ -92,7 +98,7 @@ function Lab({initial}:{initial:Snapshot}) {
         </div>
       </header>
       {selected && <div className="lab-line">
-        <select className="text-input" aria-label="视图" value={key} onChange={e=>setKey(e.target.value)}>
+        <select className="text-input" aria-label="视图" value={key} onChange={e=>{setKey(e.target.value);setQuery('')}}>
           {views.map(v=><option value={v.key} key={v.key}>{v.kind} · {v.def.title}</option>)}
         </select>
         <Dimension label="宽度" value={width} change={setWidth}/>
@@ -100,6 +106,7 @@ function Lab({initial}:{initial:Snapshot}) {
         <button className="btn" aria-pressed={compare} onClick={()=>setCompare(!compare)}><Columns2/>并排对照</button>
       </div>}
       {message && !configure && <p className="error" role="alert">{message}</p>}
+      <DiagnosticsPanel id={id}/>
       {selected ? <>
         <div className="lab-sizes" aria-label="常用宽度">
           {presets.map(n=><button key={n} aria-pressed={width===n} onClick={()=>setWidth(n)}>{n}</button>)}
@@ -121,7 +128,7 @@ function Lab({initial}:{initial:Snapshot}) {
             return <section className="lab-sample" key={code} style={{width:w}}>
               <small>{w} × {height} px</small>
               <div className="lab-frame" data-view={key} style={{height}}>
-                <PluginView plugin={plugin} definition={selected.def} instance={instance} refreshId={refreshId}/>
+                <PluginView plugin={plugin} definition={selected.def} query={query} instance={instance} refreshId={refreshId}/>
               </div>
               {!!widget?.config?.length && <div className="lab-config"><Fields fields={widget.config} values={values}
                 change={(field,value)=>setConfig(prev=>({...prev,[code]:{...values,[field]:value}}))}/></div>}

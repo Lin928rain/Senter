@@ -22,7 +22,7 @@ export function exampleSource(file = exampleFile) {
       return undefined
     })
     if (!info) { cached = undefined; return }
-    ensure(info.isFile() && info.size <= maxPackage, '示例必须是一个不超过 4 MiB 的 ZIP 文件')
+    ensure(info.isFile() && info.size <= maxPackage, '示例必须是一个不超过 16 MiB 的 ZIP 文件')
     const key = [info.ino, info.size, info.mtimeNs, info.ctimeNs].join('/')
     if (cached?.key !== key) cached = { key, value: readExample(file) }
     return cached.value

@@ -3,7 +3,7 @@ import { Download, ShieldAlert } from 'lucide-react'
 import type { BackupPreview } from '@pc/protocol'
 import { Modal } from './components'
 import { FileDrop, upload } from './FileDrop'
-import { permissions } from './PluginAccess'
+import { permissions, NetworkDetails } from './PluginAccess'
 import { messageOf, request, useSystem } from './system'
 
 const reasons = {rollback:'回滚插件',restore:'恢复备份',reinstall:'重新安装插件'}
@@ -76,9 +76,10 @@ export function Backups() {
           <div><dt>主页</dt><dd>{summary.dashboards.join('、')}</dd></div>
           <div><dt>内容</dt><dd>{summary.widgets} 张磁贴，{summary.events} 条通知，{summary.automations} 条自动化规则（恢复后暂停）</dd></div>
           <div><dt>插件</dt><dd>{summary.plugins.length} 个已安装{summary.retained > 0 && '，另有 '+summary.retained+' 个已卸载并保留数据'}</dd></div>
-          {summary.plugins.map(p=><div key={p.id}><dt>{p.name}</dt><dd>{p.id} v{p.version}（{p.enabled ? '启用' : '停用'}）<br/>{p.permissions.map(k=>permissions[k]).join('、') || '无声明权限'}</dd></div>)}
+          {summary.plugins.map(p=><div key={p.id}><dt>{p.name}</dt><dd>{p.id} v{p.version}（{p.enabled ? '启用' : '停用'}）<br/>{p.permissions.map(k=>permissions[k]).join('、') || '无声明权限'}
+            {p.network && <dl className="details"><NetworkDetails policy={p.network}/></dl>}</dd></div>)}
         </dl>
-        <div className="warning"><ShieldAlert size={20}/><span>仅恢复可信文件。恢复会保留本机权限限制，缺少必需权限的插件会停用。恢复前会备份当前库并替换上一次自动备份。</span></div>
+        <div className="warning"><ShieldAlert size={20}/><span>仅恢复可信文件。恢复会保留本机权限限制并清除所有本地凭据和会话，缺少必需权限的插件会停用。恢复前会备份当前库并替换上一次自动备份。</span></div>
         {error && <p className="error" role="alert">{error}</p>}
       </div>
       <footer className="modal-footer">

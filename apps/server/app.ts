@@ -1,12 +1,13 @@
 import { join, resolve } from 'node:path'
+import type { ServerResponse } from 'node:http'
 import { readdir } from 'node:fs/promises'
 import Fastify, {type FastifyRequest} from 'fastify'
 import fastifyStatic from '@fastify/static'
-import { API, active } from '@pc/protocol'
+import { API, active, MAX_FILE } from '@pc/protocol'
 import type { Data, Dashboard } from '@pc/protocol'
 import { AppError, ensure } from './errors.ts'
 import { exampleSource } from './example.ts'
-import { inspect, maxPackage } from './packages.ts'
+import { assetType, inspect, maxPackage } from './packages.ts'
 import { decodeBackup, maxBackup } from './backup.ts'
 import { commands, type SearchRequest } from './search.ts'
 import { mcpConfig } from '../mcp/config.ts'
@@ -14,7 +15,9 @@ import { Registry } from './registry.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const moduleRoute = API + '/plugins/:id/:digest/frontend.mjs'
+const assetRoute = API + '/plugins/:id/:digest/assets/*'
 interface ServerOptions {
+  offline?:boolean
   dataDir: string
   web?: boolean
   logger?: boolean
@@ -24,10 +27,14 @@ type Plugin = { Params: { id: string } }
 type Request = Plugin & { Body: Record<string, unknown> }
 
 export async function buildServer(options: ServerOptions) {
-  const app = Fastify({ logger: options.logger ?? false, bodyLimit: maxPackage })
-  const registry = new Registry(options.dataDir)
+  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 4*1024*1024 })
+  const registry = new Registry(options.dataDir,options.offline)
   await registry.load()
   app.addHook('onClose', () => registry.close())
+  const streams=new Set<ServerResponse>()
+  app.addHook('preClose',async ()=>{
+    for (const response of streams) response.end()
+  })
   const loadExample = exampleSource(options.exampleFile)
   const standardDir = join(root, 'dist/standard')
   const sources = new Map<string, ReturnType<typeof exampleSource>>()
@@ -59,6 +66,7 @@ export async function buildServer(options: ServerOptions) {
   })
   app.addHook('onRequest', async (req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy',"connect-src 'self'")
       .header('X-Frame-Options', 'DENY').header('Referrer-Policy', 'no-referrer')
       .header('Cache-Control', 'no-store')
     const host = req.headers.host ?? ''
@@ -67,7 +75,7 @@ export async function buildServer(options: ServerOptions) {
     // ESM imports cannot add a client header. Match the registered module route, not
     // the raw URL, which can include build-tool query parameters such as ?import.
     const route = req.routeOptions.url
-    if (route?.startsWith(API) && !(req.method === 'GET' && route === moduleRoute)) {
+    if (route?.startsWith(API) && !(req.method === 'GET' && (route === moduleRoute || route===assetRoute))) {
       ensure(req.headers['x-pc-client'] === '1', '缺少本地客户端标识', 403, 'CLIENT_REQUIRED')
     }
   })
@@ -101,6 +109,19 @@ export async function buildServer(options: ServerOptions) {
   })
   app.get(API+'/agent/mcp',async req=>mcpConfig(req.raw.socket.localPort??Number(process.env.PC_PORT||4317)))
   app.get(API + '/jobs', async req => registry.jobs().filter(j=>!agent(req) || registry.allows(j.pluginId)))
+  app.get<Plugin>(API+'/plugins/:id/reminders',async req=>{
+    if (agent(req)) registry.requireAgent(req.params.id)
+    return registry.reminders(req.params.id)
+  })
+  app.get<Plugin>(API+'/plugins/:id/diagnostics',async req=>{
+    if (agent(req)) registry.requireAgent(req.params.id)
+    return registry.diagnostics(req.params.id,agent(req))
+  })
+  app.post<{Params:{id:string;key:string;mode:string};Body:{runId?:string}}>(API+'/plugins/:id/jobs/:key/:mode',async req=>{
+    const {id,key,mode}=req.params
+    ensure(req.headers['x-pc-confirm']===mode,'任务操作需要确认',403,'CONFIRM_REQUIRED')
+    return registry.controlJob(id,key,mode,req.body?.runId,req.headers['x-pc-digest'],agent(req))
+  })
   app.get(API + '/events', async req => registry.events().filter(e=>!agent(req) || registry.allows(e.pluginId)))
   app.put<Plugin>(API + '/events/:id/read', async req => {
     if (agent(req)) {
@@ -116,12 +137,28 @@ export async function buildServer(options: ServerOptions) {
     return reply.type('application/zip').send(file.bytes)
   })
   app.get(API + '/version', async () => ({ version: registry.version }))
+  // Only announce revision changes. Refresh through the usual permission-filtered endpoints.
+  app.get(API+'/changes',async (_req,reply)=>{
+    ensure(streams.size<64,'订阅连接过多',429,'BUSY')
+    reply.hijack()
+    const res=reply.raw
+    res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store','x-content-type-options':'nosniff'})
+    streams.add(res)
+    const announce=(version:string)=>{
+      if (!res.destroyed && !res.writableEnded && !res.write('data: '+version+'\n\n')) res.end()
+    }
+    const off=registry.subscribe(announce)
+    const timer=setInterval(()=>{if (!res.write(': keepalive\n\n')) res.end()},20000).unref()
+    res.once('close',()=>{clearInterval(timer);off();streams.delete(res)})
+    announce(registry.version)
+  })
   app.post<{Body:SearchRequest}>(API+'/search',async req=>registry.search(req.body,agent(req)))
   app.get(API+'/commands',async req=>commands(registry.snapshot(agent(req))).filter(c=>!agent(req) || registry.allows(c.pluginId,c.risk)))
   app.get(API + '/catalog', async req => registry.snapshot(agent(req)).plugins.filter(active).map(({ manifest,access }) => {
     const { id, name, version, description, contributes } = manifest
     const actions=contributes.actions?.filter(a=>!agent(req) || registry.allows(id,a.risk))
-    return { id, name, version, description, agent:access?.agent,
+    return { id, name, version, description, agent:access?.agent,network:manifest.network,
+      services:contributes.services??[],imports:contributes.imports??[],sandbox:!!(manifest.sandbox || access?.sandbox),
       events: contributes.events ?? [], jobs: contributes.jobs ?? [], search: contributes.search ?? [], commands: contributes.commands?.filter(c=>actions?.some(a=>a.id===c.action)) ?? [],
       resources: contributes.resources?.map(({ id: key, title, description }) => ({ key, title, description, acceptsEmpty:!!registry.get(id).checks.get('resources/'+key)?.input({}), uri: 'pc://' + id + '/' + key })) ?? [],
       actions: actions?.map(({ id: key, title, description, risk }) => ({ key, title, description, risk })) ?? [] }
@@ -131,15 +168,67 @@ export async function buildServer(options: ServerOptions) {
     return registry.get(req.params.id, false).info
   })
   app.get<Plugin>(API+'/plugins/:id/permissions',async req=>registry.access(req.params.id))
+  app.get<Plugin>(API+'/plugins/:id/usage',async req=>{
+    if (agent(req)) registry.requireAgent(req.params.id)
+    return registry.usage(req.params.id)
+  })
+  type FileQuery=Plugin & {Querystring:{path:string}}
+  const privateFiles=API+'/plugins/:id/files'
+  function fileAccess(req:FastifyRequest,destructive=false) {
+    ensure(!agent(req),'Agent 请通过已声明的资源与操作访问',403,'AGENT_DENIED')
+    if (destructive) ensure(req.headers['x-pc-confirm']==='destructive','删除需确认',403,'CONFIRM_REQUIRED')
+    return req.headers['x-pc-digest']
+  }
+  app.post<Request>(privateFiles+'/list',async req=>registry.files(req.params.id,fileAccess(req),'list','',req.body))
+  app.get<FileQuery>(privateFiles,async (req,reply)=>{
+    const data=await registry.files(req.params.id,fileAccess(req),'read',req.query.path)
+    return reply.type('application/octet-stream').header('Content-Disposition','attachment').send(data)
+  })
+  app.put<FileQuery & {Body:Buffer}>(privateFiles,{bodyLimit:MAX_FILE},async req=>
+    registry.files(req.params.id,fileAccess(req),'upload',req.query.path,req.body))
+  app.delete<FileQuery>(privateFiles,async req=>registry.files(req.params.id,fileAccess(req,true),'remove',req.query.path))
+  app.delete<Plugin>(privateFiles+'/cache',async req=>registry.files(req.params.id,fileAccess(req,true),'clear',''))
+  app.get<Plugin>(API+'/plugins/:id/network',async req=>{
+    if (agent(req)) registry.requireAgent(req.params.id)
+    return registry.networkStatus(req.params.id)
+  })
+  app.post<{Params:{id:string;key:string}}>(API+'/plugins/:id/oauth/:key',async req=>{
+    ensure(!agent(req),'登录仅限本机网页',403,'AGENT_DENIED')
+    ensure(req.headers['x-pc-confirm']==='oauth','请确认登录授权',403,'CONFIRM_REQUIRED')
+    return registry.login(req.params.id,req.params.key,req.headers['x-pc-digest'])
+  })
+  app.put<Request>(API+'/plugins/:id/vault',async req=>{
+    ensure(!agent(req),'凭据仅可在本机网页设置',403,'AGENT_DENIED')
+    ensure(req.headers['x-pc-confirm']==='vault','请确认凭据操作',403,'CONFIRM_REQUIRED')
+    await registry.configureVault(req.params.id,req.body)
+    return snapshot(req)
+  })
   app.put<Request>(API+'/plugins/:id/permissions',async req=>{
     ensure(req.headers['x-pc-confirm']==='permissions','修改权限需要明确确认',403,'CONFIRM_REQUIRED')
     await registry.setAccess(req.params.id,req.body)
     return snapshot(req)
   })
+  app.get<{Params:{id:string;digest:string}}>(API+'/plugins/:id/:digest/frame',async req=>{
+    ensure(!agent(req),'视图仅供工作台使用',403,'AGENT_DENIED')
+    const {info,bundle}=registry.get(req.params.id)
+    ensure((info.manifest.sandbox || info.access?.sandbox) && bundle.digest===req.params.digest && bundle.frontend,'隔离入口不可用',404,'NOT_FOUND')
+    const assets=Object.fromEntries(Object.entries(bundle.assets??{}).map(([name,value])=>[name,{value,mime:assetType(name)}]))
+    return {source:bundle.frontend,assets}
+  })
   app.get<{ Params: { id: string; digest: string } }>(moduleRoute, async (req, reply) => {
-    const { bundle } = registry.get(req.params.id)
+    const { bundle,info } = registry.get(req.params.id)
+    ensure(!info.manifest.sandbox && !info.access?.sandbox,'请使用隔离视图',403,'PERMISSION_DENIED')
     ensure(bundle.digest === req.params.digest && bundle.frontend, '页面入口不存在', 404, 'NOT_FOUND')
     return reply.type('text/javascript; charset=utf-8').send(bundle.frontend)
+  })
+
+  app.get<{Params:{id:string;digest:string;'*':string}}>(assetRoute,async (req,reply)=>{
+    const {bundle,info}=registry.get(req.params.id)
+    const name='assets/'+req.params['*']
+    const type=assetType(name)
+    ensure(type!=='text/javascript' || !(info.manifest.sandbox || info.access?.sandbox),'隔离代码仅供视图使用',403,'PERMISSION_DENIED')
+    ensure(bundle.digest===req.params.digest && bundle.assets && Object.hasOwn(bundle.assets,name),'资源不存在',404,'NOT_FOUND')
+    return reply.type(type).send(Buffer.from(bundle.assets[name],'base64'))
   })
 
   app.get(API + '/example', async (_req, reply) => {
@@ -147,16 +236,16 @@ export async function buildServer(options: ServerOptions) {
     ensure(example, '请先构建示例插件', 404, 'NOT_FOUND')
     return reply.type('application/zip').send(example.bytes)
   })
-  app.post<{ Body: Buffer }>(API + '/packages/inspect', async req => {
+  app.post<{ Body: Buffer }>(API + '/packages/inspect',{bodyLimit:maxPackage}, async req => {
     return registry.inspect((await inspect(req.body)).bundle)
   })
-  app.post<{ Body: Buffer }>(API + '/packages/install', async req => {
+  app.post<{ Body: Buffer }>(API + '/packages/install',{bodyLimit:maxPackage}, async req => {
     const packageInfo = await inspect(req.body)
     ensure(req.headers['x-pc-digest'] === packageInfo.bundle.digest, '请先预览并确认同一份插件包', 409, 'PACKAGE_CHANGED')
     await registry.install(packageInfo)
     return snapshot(req)
   })
-  app.post<{Body:Buffer}>(API+'/packages/update',async req => {
+  app.post<{Body:Buffer}>(API+'/packages/update',{bodyLimit:maxPackage},async req => {
     ensure(req.headers['x-pc-confirm'] === 'update','更新需要明确确认',403,'CONFIRM_REQUIRED')
     const {bundle} = await inspect(req.body)
     ensure(req.headers['x-pc-digest'] === bundle.digest,'更新包已变更，请重新预览',409,'PACKAGE_CHANGED')

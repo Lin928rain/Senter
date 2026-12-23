@@ -125,6 +125,8 @@ main { flex:1; min-width:0; display:flex; flex-direction:column; position:relati
 .skeleton i:first-of-type { width:32% }
 .skeleton i:last-of-type { width:68% }
 .shell-loading { margin:var(--gutter) }
+.shell.expanded-page .rail { display:none }
+.exit-expanded.btn { position:absolute; top:var(--s2); right:var(--s2); z-index:5; background:var(--surface) }
 .unread { position:absolute; right:0; top:0; min-width:16px; padding:0 2px; border-radius:var(--r-panel); background:var(--rail-accent); color:var(--rail); font:600 12px/16px sans-serif; text-align:center }
 .event-list { max-width:960px; margin:auto; padding:var(--s5) var(--gutter); overflow-wrap:anywhere }
 .event-list article { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); padding-block:var(--s3); border-bottom:1px solid var(--line) }

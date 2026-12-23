@@ -6,13 +6,14 @@ import type { Field, IconName, Options } from '@pc/protocol'
 const icons = { blocks: Blocks, 'sticky-note': StickyNote, check: ListChecks, chart: ChartNoAxesCombined,
   clock: Clock3, rss: Rss, folder: Folder, book: BookOpen, terminal: Terminal, globe: Globe, image: Image, music: Music }
 
-export function PluginIcon({ name, size = 20 }: { name: IconName; size?: number }) {
+export function PluginIcon({ name, size = 20, src }: { name: IconName; size?: number; src?:string }) {
+  if (src) return <img src={src} width={size} height={size} alt="" style={{objectFit:'contain',borderRadius:4}}/>
   const Icon = icons[name] ?? Blocks
   return <Icon size={size} aria-hidden/>
 }
 
-export function Badge({ name }: { name: IconName }) {
-  return <span className="badge"><PluginIcon name={name} size={24}/></span>
+export function Badge({ name,src }: { name: IconName;src?:string }) {
+  return <span className="badge"><PluginIcon name={name} src={src} size={24}/></span>
 }
 
 export function Mark() {

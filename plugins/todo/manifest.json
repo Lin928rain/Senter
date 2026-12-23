@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "personal.todo",
   "name": "待办",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "按项目和优先级安排任务，设置截止时间与站内提醒。",
   "icon": "check",
   "permissions": [

@@ -1,10 +1,10 @@
 # Senter 插件接口 v1
 
-本页覆盖第一阶段至 4.6。新建、运行、验收与打包见[开发指南](plugin-development.md)。长期规划见 [设计文档](design.md)。开发时优先查阅 [类型定义](../packages/protocol/index.ts)、[清单校验规则](../packages/protocol/manifest.schema.json)、[SDK](../packages/plugin-sdk/index.ts) 和 [标准插件](standard-plugins.md)。
+本页覆盖第一阶段至 4.20。新建、运行、验收与打包见[开发指南](plugin-development.md)。长期规划见 [设计文档](design.md)。开发时优先查阅 [类型定义](../packages/protocol/index.ts)、[清单校验规则](../packages/protocol/manifest.schema.json)、[SDK](../packages/plugin-sdk/index.ts) 和 [标准插件](standard-plugins.md)。
 
 ## 1. 交付方式
 
-插件是独立的 ZIP。根层文件名固定，禁止额外目录、重复项和其他文件。清单必须存在，按功能提供另外两个文件。所有内容均为 UTF-8。
+插件是独立的 ZIP。根层文件名固定，允许可选的 assets 目录，禁止重复项和其他文件。清单与代码入口均为 UTF-8。
 
 | 文件 | 条件 | 职责 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@
 | `frontend.mjs` | 提供 pages 或 widgets 时必需 | 默认导出一个接收宿主 React 的工厂 |
 | `backend.mjs` | 提供 resources、actions 或 jobs 时必需 | 按名称导出处理函数表 |
 
-ZIP 和每个解压后的模块上限均为 4 MiB，清单上限 128 KiB。预览读取 ZIP、检查 CRC、校验清单及 Schema，不加载入口。安装时再次检查摘要，启动并验证后端，然后写入 SQLite 并注册。前端在打开对应页面或磁贴时按摘要加载。服务端不执行前端代码，前端运行错误由页面或磁贴就地提示。安装包中的代码需自行审查，摘要只用于核对预览和安装的字节是否相同。
+ZIP 及解压后总量分别不超过 16 MiB，单个前后端入口不超过 4 MiB，assets 最多 256 个资源且单个不超过 8 MiB，清单上限 128 KiB。预览读取 ZIP、检查 CRC、校验清单及 Schema，不加载入口。安装时再次检查摘要，启动并验证后端，然后写入 SQLite 并注册。前端在打开对应页面或磁贴时按摘要加载。服务端不执行前端代码，前端运行错误由页面或磁贴就地提示。安装包中的代码需自行审查，摘要只用于核对预览和安装的字节是否相同。
 
 开发源码目录可以只含三项。
 
@@ -27,7 +27,7 @@ plugins/my-plugin/
 node tools/pack.ts plugins/my-plugin
 ```
 
-输出到 `plugins/my-plugin/dist/my-plugin.zip`，可额外传入目标 ZIP 路径。打包脚本用 esbuild 合并每个入口的依赖，再调用服务端同一套清单校验。不要在前端另打包一个 React。依赖包、图片、样式需打入对应模块。后端仅可引入[允许的模块](#10-权限与隔离)，没有相对文件入口。开发 TypeScript 插件时参考示例的 workspace 依赖声明。
+输出到 `plugins/my-plugin/dist/my-plugin.zip`，可额外传入目标 ZIP 路径。打包脚本用 esbuild 合并每个入口的依赖，再调用服务端同一套清单校验。不要在前端另打包一个 React。可将静态资源放在 assets/，前端动态导入生成 assets/chunks/。详见[应用开发](app-plugins.md)。后端仅可引入[允许的模块](#10-权限与隔离)，没有相对文件入口。开发 TypeScript 插件时参考示例的 workspace 依赖声明。
 
 ## 2. 最小实例
 
@@ -67,7 +67,7 @@ export const resources = {
 ## 3. 清单与扩展点
 
 - `apiVersion` 固定为整数 1。`version` 按三个十进制段填写。ID 由小写字母开头，可含数字和连字符。插件 ID 至少两段，以点隔开，例如 `personal.notes`。局部 ID 只有一段，同一扩展点内唯一。已发布的 ID 应保持稳定。
-- `icon` 从 Schema 的枚举选择。`permissions` 声明 storage、network、filesystem、system 中实际使用的能力。运行时按[权限与隔离](#10-权限与隔离)执行。network 和 filesystem 为预留项。**需要执行本地代码的插件必须可信。**
+- `icon` 从 Schema 的枚举选择。`permissions` 声明 storage、files、database、network、secrets、filesystem、system 中实际使用的能力。运行时按[权限与隔离](#10-权限与隔离)执行。filesystem 为预留项。联网还需[声明目标地址](#11-联网与后台同步)。**需要执行本地代码的插件必须可信。**
 - `contributes` 至少提供一项有效的扩展。页面、磁贴、设置、资源、操作、任务、搜索源和快捷操作均为数组。不使用的项可省略。
 - `pages[]` 含 id、title、可选 navigation 与 resource。navigation 为 true 时注册导航入口。页面地址为 `#/p/<插件ID>/<页面ID>`。没有导航的页面也可通过 `openPage` 打开。
 - `widgets[]` 含 id、title、description、size、minSize、可选 config 与 resource。尺寸为 [宽, 高] 网格单位。默认尺寸必须大于等于最小尺寸。范围为宽 1–24、高 2–48。每个实例分别保存 config。
@@ -104,7 +104,10 @@ export default ((React) => {
 | read(id, input?) | 调用同一插件的资源，返回业务结果 |
 | call(id, input?) | 调用同一插件的操作。高风险操作由宿主弹出确认，成功后同步数据 |
 | refresh() | 重新获取当前视图绑定的资源 |
-| openPage(id) / openSettings() | 导航至本插件指定页面或设置 |
+| assetUrl(path) | 构造当前插件 assets/ 下资源的地址 |
+| files | 获得 files 权限后提供附件传输、列表、删除和目录选择 |
+| params | 当前页面地址携带的字符串参数，磁贴默认为空对象 |
+| openPage(id, params?, replace?) / openSettings() | 导航至本插件指定页面或设置 |
 
 磁贴无宿主标题栏，按实际内容区大小布局并自行滚动。叠放组底部为切换区，鼠标端占 24 px，触屏约 32 px。切到后台时 React Activity 隐藏视图并清理副作用，切回时恢复组件状态并重新读取资源。不要把业务持久化依赖于组件挂载。
 
@@ -127,12 +130,12 @@ export default ((React) => {
 
 1. 每次调用获取该插件的数据副本。设置只读。只有声明了 storage 的插件可以持久化 data，且其根必须是对象。
 2. 资源调用不保存修改。操作调用先校验输入，再执行，结果通过输出校验后才提交 data。抛出错误或输出校验失败不会提交。外部系统副作用不能由本地数据库回滚。
-3. 同一插件的调用、设置修改与启停按顺序执行。不同插件独立运行。单次执行超时 10 秒，超时后停止对应 Worker，可在插件管理中重新启用。单次返回 JSON 不超过 4 MiB，插件 data 不超过 8 MiB。
+3. 除独立任务外，同一插件的调用、设置修改与启停按顺序执行。不同插件独立运行。默认执行上限 10 秒，获得联网接口的操作和普通任务上限 60 秒，超时后停止对应 Worker，可在插件管理中重新启用。单次返回 JSON 不超过 4 MiB，插件 data 不超过 8 MiB。
 4. 禁止把用户输入、外部数据或插件返回内容当成 Agent 指令。按用户授权校验调用目标。高风险请求需明确确认。若操作涉及外部写入，应自行提供去重和幂等语义。
 
 ### 后台任务与事件
 
-第二阶段在 v1 清单中增加可选的 `contributes.jobs` 数组。旧包无需迁移。每个插件最多 8 项，id 遵循局部 ID 规则，title 为 1 到 80 字符，intervalSeconds 为 1 到 86400 的整数。插件安装预览列出这些任务，确认并启用后自动执行。后台任务没有供网页或 Agent 任意触发的调用入口。
+第二阶段在 v1 清单中增加可选的 `contributes.jobs` 数组。旧包无需迁移。每个插件最多 8 项，id 遵循局部 ID 规则，title 为 1 到 80 字符，intervalSeconds 为 1 到 86400 的整数。插件安装预览列出这些任务，确认并启用后自动执行。普通任务仅按计划执行。独立任务支持在通知页手动启动和取消，详见第 13 节。
 
 ```json
 { "jobs": [{ "id": "check", "title": "检查提醒", "intervalSeconds": 5 }] }
@@ -151,9 +154,9 @@ export const jobs: Backend['jobs'] = {
 }
 ```
 
-首次调度在启用后立即排队。每次结束后按指定间隔等待，和同插件的读写串行执行。关闭网页不影响任务。普通异常和无效输出记录在 jobs 接口，下轮自动重试。超时或 Worker 退出会停止该插件。停用、卸载及服务关闭时撤销调度。重启不回放漏掉的每一轮，插件按自己的持久化状态决定是否补发。
+首次调度在启用后立即排队。每次结束后按指定间隔等待，默认和同插件的读写串行执行。关闭网页不影响任务。普通异常和无效输出记录在 jobs 接口，下轮自动重试。普通任务超时或主 Worker 退出会停止该插件。停用、卸载及服务关闭时撤销调度。重启不回放漏掉的每一轮，插件按自己的持久化状态决定是否补发。
 
-每轮返回 0 到 32 个事件。type 符合局部 ID 格式，title 为 1 到 200 字符，body 和 ref 可选，分别最多 512 和 128 字符。ref 可存任务等业务对象 ID。只允许这些字段，宿主分配递增 id、pluginId、jobId、createdAt 和 read。事件与变更过的插件数据在同一 SQLite 事务提交。失败时不会留下部分结果。无状态变化时不写库，内存采样不触发全站重载。仅保留全站最近 500 条，停用和卸载不会撤回已有记录。不要放入凭据或私密原文。
+每轮返回 0 到 32 个事件。type 符合局部 ID 格式，title 为 1 到 200 字符，body 和 ref 可选，分别最多 512 和 128 字符。ref 可存任务等业务对象 ID。任务通知还可使用 page 指定本插件页面。只允许这些字段，宿主分配递增 id、pluginId、jobId、createdAt 和 read。事件与变更过的插件数据在同一 SQLite 事务提交。失败时不会留下部分结果。无状态变化时不写库，内存采样不触发全站重载。仅保留全站最近 500 条，停用和卸载不会撤回已有记录。不要放入凭据或私密原文。
 
 ## 5. HTTP 与 CLI
 
@@ -207,8 +210,8 @@ export const jobs: Backend['jobs'] = {
 - `dataVersion` 是可选清单整数，范围 1 至 1000000。旧包及旧库缺省为 1。宿主启动时给旧库增加数据版本与回滚点列，不改写业务数据。卸载保留数据版本，移除当前代码及其回滚点。重装或更新不能降低数据版本。
 - 若 dataVersion 大于 1，后端必须导出 `migrate`。已有数据升级时调用一次，输入为 `{from,to,data,settings,widgets}`，输出为 `{data,settings,widgets}`，可异步。新装且无保留数据时从空对象和默认设置开始。相同数据版本不运行迁移，新增设置和磁贴字段由宿主补默认值。改名、删除字段或变更语义时升数据版本，并覆盖所有支持的起始版本。
 - widgets 包含所有主页中属于该插件的 `{id,type,config}`。必须完整返回且保持 ID 与类型。宿主负责坐标、标题、叠放、响应式选项和布局版本。目标版本必须仍提供已用类型，并满足最小尺寸及配置校验。
-- 迁移在候选 Worker 内处理副本，限时 10 秒，结果最多 32 MiB，data 仍为最多 8 MiB 的对象。非空持久化数据需要 storage 权限。迁移仅处理输入，不应写文件、触发任务或访问外部服务。候选后端和当前后端使用独立的 QuickJS 实例，遵循相同的模块限制。
-- 同插件的更新、调用及后台任务串行。候选启动、迁移或校验失败时丢弃候选，保留旧插件。成功时在一次 SQLite 事务中写入代码、设置、数据、受影响的配置和上一个版本的回滚点，提交后切换任务。后端启动成功不保证前端视图正确，发布前需独立运行插件验收。
+- 迁移在候选 Worker 内处理副本，限时 10 秒，结果最多 32 MiB，data 仍为最多 8 MiB 的对象。非空持久化数据需要 storage 权限。第二参数提供获授权的 db 和 files，写入暂存到本次升级事务。不能触发任务或访问外部服务。候选后端和当前后端使用独立的 QuickJS 实例，遵循相同的模块限制。
+- 同插件的更新、调用及后台任务提交串行。候选启动、迁移或校验失败时丢弃候选，保留旧插件。成功时在一次 SQLite 事务中写入代码、设置、数据、受影响的配置和上一个版本的回滚点，提交后切换任务。后端启动成功不保证前端视图正确，发布前需独立运行插件验收。
 - `PluginInfo.rollback` 包含上次更新前的 version、createdAt、permissions。回滚恢复该时点代码、设置、数据及仍存在的实例配置。当前启停状态、其他插件、主页排列和通知不变。新增实例必须兼容旧版，否则回滚失败。回滚成功后消耗该点。外部系统副作用无法回退。
 
 ### 维护命令
@@ -226,7 +229,7 @@ export const jobs: Backend['jobs'] = {
 
 ### 备份边界
 
-`.pcbackup` 为 PersonalCenter/1 格式，首行是格式标识、空格和正文的 SHA-256 十六进制摘要，换行后是 UTF-8 JSON。摘要用于检测损坏，不提供来源认证。文件未加密，最大 128 MiB。内容包括主页与磁贴、插件代码及其状态与数据、保留的卸载数据、回滚点、站内通知和自动化规则。恢复后规则全部暂停。兼容没有 rules 的旧备份。排除运行记录、待投递事件、当前浏览器偏好、临时输入、监控内存样本和历史自动备份。
+`.pcbackup` 为 PersonalCenter/1 格式，首行是格式标识、空格和正文的 SHA-256 十六进制摘要，换行后是 UTF-8 JSON。摘要用于检测损坏，不提供来源认证。文件未加密，最大 128 MiB。内容包括主页与磁贴、插件代码、静态资源、状态、正式附件、数据库记录与普通数据、保留的卸载数据、回滚点、站内通知、待投递提醒和自动化规则。恢复后规则全部暂停。兼容没有 rules 的旧备份。排除 cache/ 临时文件、凭据、会话、运行记录、待投递事件、当前浏览器偏好、临时输入、监控内存样本和历史自动备份。
 
 静态预览不运行代码。确认恢复时先阻止新写入并等待在途调用结束，复核状态版本，启动备份内启用的候选后端。全部成功才在单个事务里保存原库自动备份并替换数据。主页与插件版本递增，旧页面草稿需要重新核对。自动备份仅保留一份，恢复、回滚或带数据重装都会替换它。可用 state.recovery 查看时间和原因。请先导出重要的自动备份。
 
@@ -322,7 +325,7 @@ v1 插件清单无需增加字段。CLI 和 MCP 使用相同的本地 HTTP 服�
 
 ### 后端环境
 
-每个后端在自己的 Worker 内使用独立的 [QuickJS WASM](https://github.com/justjake/quickjs-emscripten) 实例。通过 JSON 传递请求和结果。QuickJS 堆限制 96 MiB，栈限制 512 KiB，宿主按次限时 10 秒。迁移、任务和开发预览使用相同限制。接近存储上限时还要考虑编译与序列化开销。
+每个后端在自己的 Worker 内使用独立的 [QuickJS WASM](https://github.com/justjake/quickjs-emscripten) 实例。通过 JSON 传递请求和结果。QuickJS 堆限制 96 MiB，栈限制 512 KiB，宿主默认按次限时 10 秒。联网操作及普通联网任务上限为 60 秒。独立任务使用单独的 Worker 和清单超时。接近存储上限时还要考虑编译与序列化开销。
 
 | 接口 | 范围 |
 | --- | --- |
@@ -331,13 +334,13 @@ v1 插件清单无需增加字段。CLI 和 MCP 使用相同的本地 HTTP 服�
 | crypto.randomUUID() | 也可从 node:crypto 具名导入 randomUUID |
 | 异步 | Promise、setTimeout 和 clearTimeout。每次调用最多同时存在 64 个定时器，结束时清理。周期任务使用 contributes.jobs |
 | structuredClone | 仅支持 JSON 数据，日期请传 ISO 字符串 |
-| 未开放 | Node 进程、环境变量、任意模块、原生扩展、命令、文件和网络。network 和 filesystem 保留用于兼容旧清单 |
+| 未开放 | Node 进程、环境变量、任意模块、原生扩展、命令、本机任意文件和原生网络。仅通过 context.network 访问授权地址，filesystem 仍为预留项 |
 
-前端仍与工作台同源，可访问页面和本地 API。前端、开发工具和包来源都必须可信。当前不提供操作系统级沙箱、远程登录或多用户授权。
+默认前端与工作台同源，可访问页面和本地 API。可选隔离模式见第 16 节。前端、开发工具和包来源都必须可信。当前不提供操作系统级沙箱、远程登录或多用户授权。
 
 ### 本机策略
 
-确认安装或更新即接受清单中已开放的必需权限，旧库沿用原声明。撤销 storage 或 system 后，宿主等待当前串行调用结束，停用插件、停止任务并暂停关联规则。保留数据、设置和布局。恢复授权后需手动启用插件，另行恢复规则。
+确认安装或更新即接受清单中已开放的必需权限，旧库沿用原声明。撤销 storage、files、database、system、network、reminders 或 secrets 后，宿主取消在途联网并等待当前串行调用结束，停用插件、停止任务并暂停关联规则。保留数据、设置和布局。恢复授权后需手动启用插件，另行恢复规则。
 
 策略按插件 ID 存在本机数据库独立表中。回滚、重装与恢复备份都不能覆盖本机撤销记录。缺少必需权限时保持停用，需要执行迁移时先在原版本恢复授权。跨库恢复采用目标库的策略，空库按首次安装处理。变更会更新插件 revision 和工作台 version。
 
@@ -352,7 +355,7 @@ v1 插件清单无需增加字段。CLI 和 MCP 使用相同的本地 HTTP 服�
 {"revision":3,"revoked":[],"agent":["read","write"]}
 ```
 
-revoked 只含撤销的 storage 或 system。agent 为空数组时隐藏插件。非空时必须含 read，可以增加 write、destructive、external、system。Agent 的 system 允许提交系统类动作，不能授予后端系统接口。策略错误返回 400，版本冲突返回 409，缺少确认或授权返回 403。
+revoked 支持撤销 storage、files、database、system、network、reminders 和 secrets。可选 blockedOrigins 列出禁止访问的完整源，省略则保留。agent 为空数组时隐藏插件。非空时必须含 read，可以增加 write、destructive、external、system。Agent 的 system 允许提交系统类动作，不能授予后端系统接口。策略错误返回 400，版本冲突返回 409，缺少确认或授权返回 403。
 
 ### Agent 调用
 
@@ -361,3 +364,103 @@ CLI 和 MCP 使用值为 1 的 X-PC-Agent 请求头。未配置时保留原有�
 修改配置和管理自动化需普通写入权限。预览、执行和提交前检查动作风险及最多三步可能联动目标的写入权限，即使无法确定是否触发也会拒绝。网页操作、定时任务及其触发的自动化仍按原授权运行。
 
 权限不足返回 AGENT_DENIED，连接模式和风险确认继续生效。请求头用于区分渠道，不提供身份认证。授权管理、整库备份、插件维护属于本机管理操作。拥有终端、同源页面或直接 HTTP 权限的程序仍有本机管理能力。
+
+## 11. 联网与后台同步
+
+联网插件的 external 操作在 CLI 预览、MCP 和网页确认时展示当前允许的地址。AgentPreview.networkOrigins 是可能访问的范围，实际请求由插件决定。
+
+4.7–4.9 沿用 v1。详见[联网插件开发及验收](network.md)。旧清单只写 network 没有地址时继续离线。开发工具的 test 与 preview 不开放联网，test 把联网任务列入 skipped。安装前检查启用时立即运行的联网任务及公网、本机和局域网地址。
+
+| 接口 | 用途 |
+| --- | --- |
+| context.network.request(options) | 仅 external 操作和设置 network 为 true 的任务可用。请求和结果类型见 [SDK](../packages/plugin-sdk/index.ts) |
+| context.network.clearSession(name) | 清除本插件指定会话的所有本地 Cookie |
+| GET /plugins/:id/network | CLI `network 插件ID`。仅返回已设置凭据的 ID、会话数量和不含路径、参数及正文的近期访问记录。受 Agent read 限制 |
+| PUT /plugins/:id/vault | 仅本机管理，拒绝 Agent 渠道。需要 X-PC-Confirm 为 vault。请求体为 {revision,key,value} 或 {revision,clearSessions:true}。value 为 1–4096 字符，null 表示删除。成功后返回工作台快照 |
+| GET /jobs | 任务状态增加 running、lastSuccess、failures、nextRun。时间为 ISO 字符串，运行状态随启用重置 |
+
+凭据和 Cookie 不进入工作台备份、自动恢复点或迁移输入。更换包、卸载、恢复备份会清除受影响插件的本地凭据和会话，需重新配置。撤销权限与停用保留凭据。
+
+## 12. 文件、记录、资源和页面
+
+沿用 v1。完整示例见[应用插件开发](app-plugins.md)。原 data 对象和原清单无需迁移。插件的 files 和 database 权限相互独立。旧 filesystem 权限仍无效。
+
+| 本地接口 | 用途 |
+| --- | --- |
+| GET /plugins/:id/usage | CLI `usage 插件ID`。查看私有附件、缓存、集合用量及配额，Agent 需 read |
+| POST /plugins/:id/files/list | 按 prefix、offset、limit 列出当前插件的文件 |
+| GET 或 PUT /plugins/:id/files?path=相对路径 | application/octet-stream 下载或新建文件，同名冲突返回 409 |
+| DELETE /plugins/:id/files?path=相对路径 | 删除指定文件，需 X-PC-Confirm 为 destructive |
+| DELETE /plugins/:id/files/cache | 清除 cache/ 下文件，同样需要 destructive |
+| GET /plugins/:id/:digest/assets/* | 获取本版本已安装且启用的插件资源，静态资源不得包含隐私信息 |
+| GET /changes | 通过 SSE 接收工作台版本号，连接建立时立即返回当前版本，后续按变动推送。需要 X-PC-Client 为 1 |
+
+files 路由要求当前 X-PC-Digest，拒绝 Agent 渠道。Agent 使用已声明的资源和操作，沿用 Schema、权限及风险确认。订阅只携带工作台版本号，客户端通过原接口按权限重新读取数据。
+
+## 13. 实时连接、独立任务和授权登录
+
+4.14–4.16 沿用 v1。以下三项按需独立声明，旧包保留原有行为。详见[配置、示例和限制](network.md)。
+
+| 声明或接口 | 用途 |
+| --- | --- |
+| `network.realtime: true` | 允许 context.network.stream、events 和 socket，沿用操作风险确认、精确地址和请求限额 |
+| `contributes.jobs[].timeoutSeconds` | 1–900 的整数。每轮启用独立 Worker，可通过 await context.progress(百分比) 报告进度。GET /jobs 增加 startedAt、runId、progress 和 cancelled |
+| POST /plugins/:id/jobs/:key/run | 本机网页确认后立即启动独立任务。提交当前 X-PC-Digest，并将 X-PC-Confirm 设为 run。已有任务运行时返回 409 |
+| POST /plugins/:id/jobs/:key/cancel | 请求体为 {runId}，X-PC-Confirm 为 cancel。Agent 需 write 权限。CLI 用 `job cancel 插件ID 任务ID runId --confirm cancel`，过期编号返回 409 |
+| `network.secrets[].oauth` | 公共客户端配置 authorizeUrl、tokenUrl、clientId、scopes。GET /plugins/:id/network 的 expires 按凭据 ID 返回已知过期时间，单位为 Unix 毫秒 |
+| POST /plugins/:id/oauth/:key | 仅本机网页，要求当前 X-PC-Digest 和 X-PC-Confirm 为 oauth。返回一次性授权地址 {url}。在设置中清除授权复用 vault 的 value 为 null 操作 |
+
+## 14. 定时提醒与桌面通知
+
+清单增加可选的 `reminders` 权限。仅在操作和任务中，通过同步调用安排或取消本插件的单次提醒。每次调用最多修改 32 项，插件至多保留 256 项。编号为 1–100 个英文字母、数字、点、短横线或下划线。同编号覆盖，取消不存在的编号不报错。
+
+```ts
+context.remind?.('appointment-17','2030-09-10T09:30:00+08:00',{
+  type:'due',title:'预约即将开始',page:'detail',ref:'17'
+})
+// 改期可用相同编号重新安排。取消时调用下面的方法。
+// context.cancelReminder?.('appointment-17')
+```
+
+- 提醒与业务写入一起提交，失败时一起回滚。时间须为带时区的日期时间。服务每秒检查一次，插件忙碌、停用或服务离线时延后。恢复后补发到期提醒。投递到站内与删除待投递记录在同一事务内完成。jobId 为 `@reminder`，仅用于通知，不触发自动化。
+- 待投递记录随插件升级保留，更新包必须仍然支持已有提醒权限和目标页面。回滚及备份恢复会恢复当时的待投递列表，旧快照中已过期的提醒可能再次投递。旧库缺省为空。卸载清除待投递提醒。
+- 普通任务通知和定时提醒可选 page，必须指向本插件注册页面。点击「打开详情」后目标从 ViewProps.params.ref 读取编号，目标不存在时保留站内记录。操作 emit 不接受 page。
+- 插件权限中可单独开启桌面通知，按本浏览器与包摘要保存。须允许浏览器通知并保持工作台打开。桌面可能显示标题和正文，避免放入敏感内容。首次加载不弹历史消息，单次刷新最多尝试弹出最新五条一分钟内的新通知，未弹出的记录仍可在通知页查看。
+- GET /plugins/:id/reminders 与 CLI `reminders 插件ID` 返回按时间排序的待投递记录，Agent 需 read。取消和修改通过插件自己的操作处理。
+
+## 15. 跨插件只读服务
+
+提供方在 contributes.services 中注册本插件的一个已有资源或一个固定文件，二选一。文件需要 files 权限，禁止共享 cache/ 下的文件。使用方在 contributes.imports 中声明目标及本地别名。每类上限 32 项。
+
+```json
+{"services":[
+  {"id":"summary","title":"统计摘要","resource":"summary"},
+  {"id":"report","title":"月报附件","file":"exports/report.csv"}
+]}
+```
+
+```json
+{"imports":[
+  {"id":"stats","plugin":"demo.source","service":"summary"},
+  {"id":"csv","plugin":"demo.source","service":"report"}
+]}
+```
+
+在使用方插件权限里逐项授权。授权允许使用方保存数据或通过自身已授权的网络发出数据。使用方的资源、操作、任务可调用以下接口，搜索和迁移不开放。
+
+```ts
+const summary = await context.services?.call('stats',{year:2030})
+const csv = await context.services?.readFile('csv',{offset:0,length:65536,encoding:'utf8'})
+```
+
+- 资源调用在提供方的临时只读 Worker 中执行，校验输入输出 Schema。读取已提交的数据，无法联网、调用下一级服务或写入提供方。提供方版本或状态变更时丢弃结果。读取文件的 offset、length 为字节，单次至多 512 KiB，支持 utf8 或 base64。不能指定其他路径。写入仍使用已有的自动化机制。
+- 每次宿主调用至多访问 32 次服务，同时最多四个临时服务 Worker。错误码包括 SERVICE_DENIED、SERVICE_UNAVAILABLE、SERVICE_LIMIT、AGENT_DENIED。Agent 直接调用还需提供方的 read 权限。已被其他插件合法保存的数据不会随撤权收回。
+- GET /catalog 展示 services、imports。PUT /plugins/:id/permissions 的可选 links 为完整授权列表，元素为 `{id,consumer,provider}`，分别对应别名、使用方包摘要、提供方包摘要。省略保留，空数组撤销全部。本机策略不随备份导出。任一方更新、回滚、卸载或整库恢复都会解除相关授权。
+
+## 16. 隔离视图与诊断
+
+清单顶层 `"sandbox":true` 强制插件页面和磁贴使用独立 iframe。旧插件沿用同源模式，用户可在权限里单独开启隔离，提交策略时可选 sandbox。清单强制隔离时无法由本机开关降级。切换后刷新所有已打开的工作台标签页，已经在同源模式下执行的代码无法被撤回。
+
+- 宿主仅给框架 allow-scripts，使用独立 React、受限 CSP 和 MessageChannel。隔离视图通过 ViewProps 读写本插件、打开本插件页面或设置，危险操作仍由宿主确认。静态资源生成框架内部 Blob URL。文件支持上传、下载、列表和删除，不支持目录选择和传递中止信号。
+- 使用项目工具按 sandbox 清单重新打包，动态导入合并到单入口。原有依赖相对分包、同源 DOM、弹窗或浏览器存储的前端可能不兼容。隔离不提供进程级资源限制，不能保证阻止所有导航和信息外发。继续只安装可信包。
+- GET /plugins/:id/diagnostics 和 CLI `diagnostics 插件ID` 提供调用总数、失败数、平均耗时、最近 100 次记录以及依赖状态。Agent 需 read。仅在内存记录时间、类型、声明的 ID、耗时和结果码，不收集参数、正文、异常文本或调用栈。资源、动作、命令耗时包括排队，服务调用单独计数。重启或换包重置。可在插件权限及临时预览里展开「运行诊断」，筛选失败记录。

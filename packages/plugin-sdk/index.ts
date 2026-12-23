@@ -1,23 +1,88 @@
 import type * as React from 'react'
+import type { FileInfo, RecordOptions, RecordQuery, StoredRecord } from '@pc/protocol'
+export type { FileInfo, RecordOptions, RecordQuery, StoredRecord, StorageUsage } from '@pc/protocol'
 import type { Data, Json, JobEvent, Options, MigrationInput, MigrationState, SearchItem, SearchTarget } from '@pc/protocol'
 
 export type { Data, Json, Manifest, Options, JobEvent, WidgetLayout, MigrationInput, MigrationState, SearchItem, SearchTarget, Command, EventType } from '@pc/protocol'
 
 // A fresh, isolated copy is passed for each call. Successful actions and jobs may commit data.
+export type Credential = { secret:string; prefix?:string }
+export interface NetworkRequest {
+  url:string
+  method?:'GET'|'HEAD'|'POST'|'PUT'|'PATCH'|'DELETE'
+  headers?: Record<string,string | Credential>
+  query?: Record<string,string>
+  body?:string
+  json?:Json
+  form?:Record<string,string | Credential>
+  session?:string
+  redirect?:'follow'|'manual'|'error'
+  timeoutMs?:number
+  encoding?:'utf-8'|'gbk'|'gb18030'|'base64'
+}
+export interface NetworkResponse {
+  status:number
+  headers:Record<string,string>
+  body:string
+}
+export interface TextChannel<T=string> {
+  read(timeoutMs?:number):Promise<T|null>
+  close():Promise<void>
+}
+export type ServerEvent = {event:string; data:string; id:string}
+export type SocketOptions = Pick<NetworkRequest,'url'|'headers'|'query'|'timeoutMs'>
+export type StreamOptions = Omit<NetworkRequest,'session'|'encoding'|'redirect'>
+export interface Network {
+  stream(options:StreamOptions):Promise<TextChannel & {status:number}>
+  events(options:StreamOptions):Promise<TextChannel<ServerEvent>>
+  socket(options:SocketOptions):Promise<TextChannel & {send(text:string):Promise<void>}>
+  request:(request:NetworkRequest)=>Promise<NetworkResponse>
+  clearSession:(session:string)=>Promise<void>
+}
+export interface PrivateFiles {
+  list(prefix?:string,limit?:number,offset?:number):Promise<FileInfo[]>
+  read(path:string,options?:{offset?:number;length?:number;encoding?:'utf8'|'base64'}):Promise<string>
+  write(path:string,value:string,encoding?:'utf8'|'base64'):Promise<FileInfo>
+  remove(path:string):Promise<boolean>
+}
+export interface RecordStore {
+  get(collection:string,key:string):Promise<Data|null>
+  query(collection:string,options?:RecordQuery):Promise<StoredRecord[]>
+  put(collection:string,key:string,value:Data,options?:RecordOptions):Promise<void>
+  remove(collection:string,key:string):Promise<boolean>
+}
 export interface Context {
+  remind?:(id:string,at:string,event:JobEvent)=>void
+  cancelReminder?:(id:string)=>void
+  services?:{
+    call(id:string,input?:Data):Promise<Json>
+    readFile(id:string,options?:{offset?:number;length?:number;encoding?:'utf8'|'base64'}):Promise<string>
+  }
+  progress?:(percent:number)=>Promise<void>
+  files?:PrivateFiles
+  db?:RecordStore
+  network?:Network
   data: Data
   settings: Readonly<Options>
 }
 export type Handler = (input: Data, context: Context) => Json | Promise<Json>
 export interface Backend {
   search?: Record<string, (input: { query: string; limit: number }, context: Context) => SearchItem[] | Promise<SearchItem[]>>
-  migrate?: (input: MigrationInput) => MigrationState | Promise<MigrationState>
+  migrate?: (input: MigrationInput,storage:Pick<Context,'files'|'db'>) => MigrationState | Promise<MigrationState>
   jobs?: Record<string, (input: Data, context: Context) => JobEvent[] | Promise<JobEvent[]>>
   resources?: Record<string, Handler>
   actions?: Record<string, (input:Data, context:Context & { emit:(event:JobEvent)=>void }) => Json | Promise<Json>>
 }
 
 export interface ViewProps {
+  assetUrl:(path:string)=>string
+  files?:{
+    pickDirectory:(mode?:'read'|'readwrite')=>Promise<FileSystemDirectoryHandle>
+    list:(prefix?:string,limit?:number,offset?:number)=>Promise<FileInfo[]>
+    upload:(path:string,file:Blob,signal?:AbortSignal)=>Promise<FileInfo>
+    download:(path:string,signal?:AbortSignal)=>Promise<Blob>
+    remove:(path:string)=>Promise<void>
+  }
   searchTarget?: SearchTarget
   instanceId?: string
   settings: Readonly<Options>
@@ -26,7 +91,8 @@ export interface ViewProps {
   read: (id: string, input?: Data) => Promise<Json>
   call: (id: string, input?: Data) => Promise<Json>
   refresh: () => void
-  openPage: (id: string) => void
+  params:Readonly<Record<string,string>>
+  openPage: (id: string,params?:Record<string,string>,replace?:boolean) => void
   openSettings: () => void
 }
 

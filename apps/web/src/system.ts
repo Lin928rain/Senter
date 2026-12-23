@@ -3,11 +3,12 @@ import { API } from '@pc/protocol'
 import type { Snapshot } from '@pc/protocol'
 import type { Preferences } from './theme'
 
-export async function request<T>(path: string, method = 'GET', data?: unknown, extra: Record<string, string> = {}): Promise<T> {
+export async function request<T>(path: string, method = 'GET', data?: unknown, extra: Record<string, string> = {}, signal?:AbortSignal): Promise<T> {
   const headers: Record<string, string> = { 'x-pc-client': '1', ...extra }
   if (data !== undefined) headers['content-type'] ??= data instanceof Blob ? 'application/zip' : 'application/json'
   const reply = await fetch(API + path, {
-    method, headers, body: data instanceof Blob ? data : JSON.stringify(data), signal: AbortSignal.timeout(path.startsWith('/backup') ? 120_000 : 30_000)
+    method, headers, body: data instanceof Blob ? data : JSON.stringify(data),
+    signal: AbortSignal.any([AbortSignal.timeout(path.startsWith('/backup') ? 120_000 : 70_000),...(signal?[signal]:[])])
   })
   if (reply.ok && /^application\/(zip|octet-stream)/.test(reply.headers.get('content-type') ?? '')) return await reply.blob() as T
   const result = await reply.json()
@@ -34,4 +35,8 @@ export function messageOf(error: unknown) {
 }
 export function goto(path: string) { location.hash = '/' + path }
 export const pluginPath = (id: string) => '/plugins/' + id
+export function assetUrl(id:string,digest:string,path:string) {
+  if (!path.startsWith('assets/') || !path.split('/').every(n=>/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(n))) throw new Error('资源路径无效')
+  return API+pluginPath(id)+'/'+digest+'/'+path
+}
 export const pagePath = (id: string, page: string) => 'p/' + id + '/' + page

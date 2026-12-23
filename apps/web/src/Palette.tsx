@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Bell, ChevronRight, FileText, House, LayoutGrid, Search, Settings2, Zap } from 'lucide-react'
-import { active, API, type Action, type Data, type SearchHit, type SearchResponse } from '@pc/protocol'
+import { active, API, allowedOrigins, type Action, type Data, type SearchHit, type SearchResponse } from '@pc/protocol'
 import { Modal, PluginIcon } from './components'
 import { messageOf, pluginPath, request, useSystem } from './system'
 
@@ -36,7 +36,8 @@ function CommandForm({hit,back,close,busy,setBusy}:{
       }
       payload[field.id] = type==='boolean' ? data.has(field.id) : type==='string' ? value : Number(value)
     }
-    if (action.risk!=='write' && !window.confirm('「'+hit.title+'」将'+risks[action.risk]+'。确认执行？')) return
+    const scope=action.risk==='external' && plugin?.manifest.network?'\n可访问地址\n'+allowedOrigins(plugin).join('\n'):''
+    if (action.risk!=='write' && !window.confirm('「'+hit.title+'」将'+risks[action.risk]+'。确认执行？'+scope)) return
     setBusy(true)
     setError('')
     try {

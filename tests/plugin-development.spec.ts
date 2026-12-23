@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { mkdtempDisposableSync, writeFileSync } from 'node:fs'
+import { mkdtempDisposableSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -15,6 +15,94 @@ function client(address:string) {
     return JSON.parse(stdout)
   }
 }
+
+test('独立资源、动态模块、私有附件、路由参数及全屏返回保留草稿',async ({page})=>{
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'pc-assets-'))
+  const app=await buildServer({dataDir:join(tmp.path,'data'),web:true})
+  const dir=join(tmp.path,'demo')
+  const id='demo.assets'
+  try {
+    const address=await app.listen({host:'127.0.0.1',port:0})
+    const cli=client(address)
+    mkdirSync(join(dir,'assets'),{recursive:true})
+    writeFileSync(join(dir,'assets','label.json'),'{"name":"旅途"}')
+    writeFileSync(join(dir,'assets','mark.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'))
+    writeFileSync(join(dir,'lazy.ts'),'export const title="详情"')
+    writeFileSync(join(dir,'manifest.json'),JSON.stringify({
+      id,name:'文件',version:'1.0.0',description:'测试包',apiVersion:1,permissions:['files'],icon:'folder',iconAsset:'assets/mark.png',
+      contributes:{pages:[{id:'main',title:'文件',navigation:true,keepAlive:true,fullscreen:true},{id:'detail',title:'内容'}]}
+    }))
+    writeFileSync(join(dir,'frontend.tsx'),`
+      import type {Frontend,ViewProps} from '@pc/plugin-sdk'
+      export default ((React)=>{
+        function Main({files,assetUrl,openPage}:ViewProps){
+          const [status,setStatus]=React.useState('')
+          return <section>
+            <input aria-label="草稿"/>
+            <button onClick={async()=>{
+              const label=await (await fetch(assetUrl('assets/label.json'))).json()
+              const lazy=await import('./lazy')
+              openPage('detail',{title:label.name+' & '+lazy.title})
+            }}>查看内容</button>
+            <button onClick={async()=>{
+              await files!.upload('cache/item',new Blob(['文件正文']))
+              setStatus(await (await files!.download('cache/item')).text())
+            }}>上传附件</button>
+            <span>{status}</span>
+          </section>
+        }
+        return {pages:{main:Main,detail:({params})=><p>{params.title}</p>}}
+      }) satisfies Frontend
+    `)
+    const checked=await cli('plugin','check',dir)
+    expect(checked.assets).toContain('assets/label.json')
+    expect(checked.assets.some((a:string)=>a.startsWith('assets/chunks/'))).toBe(true)
+    const zip=await cli('plugin','pack',dir)
+    await cli('install',zip.path,zip.digest)
+    await page.goto(address+'/#/p/'+id+'/main')
+    await page.getByLabel('草稿').fill('需保留')
+    await page.getByRole('button',{name:'上传附件'}).click()
+    await expect(page.getByText('文件正文')).toBeVisible()
+    expect((await cli('usage',id)).cacheBytes).toBe(12)
+    await page.getByRole('button',{name:'全屏显示'}).click()
+    await expect(page.locator('.rail')).toBeHidden()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.rail')).toBeVisible()
+    await page.getByRole('button',{name:'查看内容'}).click()
+    await expect(page.getByText('旅途 & 详情')).toBeVisible()
+    await page.goBack()
+    await expect(page.getByLabel('草稿')).toHaveValue('需保留')
+    await page.getByRole('navigation',{name:'主导航'}).getByText('设置').click()
+    await page.getByRole('button',{name:'文件权限',exact:true}).click()
+    page.once('dialog',dialog=>dialog.accept())
+    await page.getByRole('button',{name:'清除缓存'}).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect((await cli('usage',id)).cacheBytes).toBe(0)
+  } finally {await page.close();await app.close()}
+})
+
+test('开发工具在隔离框架内验收动态导入和交互，并提供诊断记录',async()=>{
+  using dir=mkdtempDisposableSync(join(tmpdir(),'pc-frame-'))
+  const source=dir.path
+  writeFileSync(join(source,'manifest.json'),JSON.stringify({
+    id:'demo.isolated',name:'隔离测试',version:'1.0.0',description:'测试包',apiVersion:1,permissions:[],sandbox:true,icon:'folder',
+    contributes:{pages:[{id:'main',title:'测试',navigation:true,resource:'get'}],
+      resources:[{id:'get',title:'读取',description:'读取',inputSchema:{type:'object'},outputSchema:{type:'object'}}]}
+  }))
+  writeFileSync(join(source,'backend.ts'),'export const resources={get(){return {text:"测试"}}}')
+  writeFileSync(join(source,'lazy.ts'),'export const title="已切换"')
+  writeFileSync(join(source,'frontend.tsx'),`
+    export default React=>({pages:{main:({result})=>{
+      const [text,set]=React.useState(result.text)
+      return <button onClick={async()=>set((await import('./lazy')).title)}>{text}</button>
+    }}})`)
+  writeFileSync(join(source,'plugin.test.json'),JSON.stringify({
+    ui:[{view:'page/main',width:320,button:'测试',text:'已切换'}]
+  }))
+  const result=await testPlugin(await bundle(source),source)
+  expect(result.interactions).toBe(1)
+  expect(result.diagnostics.calls).toBeGreaterThan(0)
+})
 
 test('完整模板从创建到验收和安装，网页与 CLI 共用数据、设置和启停状态',async ({page})=>{
   test.setTimeout(80000)
