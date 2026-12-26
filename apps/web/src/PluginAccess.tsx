@@ -4,7 +4,7 @@ import { Modal, Toggle } from './components'
 import { enabled,setDesktop } from './desktop'
 import { DiagnosticsPanel } from './DiagnosticsPanel'
 import type { ServiceLink } from '@pc/protocol'
-import { messageOf, pluginPath, request, useSystem } from './system'
+import { networkNotice, messageOf, pluginPath, request, useSystem } from './system'
 
 export const permissions = {
   reminders:'定时提醒',
@@ -16,7 +16,7 @@ const descriptions = {
   files:'只管理本插件的附件和缓存，不能直接读取电脑目录',
   database:'仅可查询和修改本插件的数据集合',
   storage:'仅可读写该插件自己的数据',
-  network:'仅限下列地址，外发操作需确认，联网任务会自动运行',
+  network:networkNotice,
   secrets:'由宿主将凭据发送给绑定的 HTTPS 地址',
   system:'处理器、内存、平台和开机时长'
 }
@@ -153,10 +153,12 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
           {m.permissions.includes('files') && <button className="btn" disabled={!plugin.enabled || changed || busy || !usage.cacheBytes} onClick={clearCache}>清除缓存</button>}
         </div></>}
       {m.network && <>
-        <h3>允许访问的地址</h3>
-        {m.network.realtime && <p className="panel-note">允许在以下地址使用流式请求、服务器推送和 WebSocket。</p>}
+        <h3>联网用途与地址</h3>
+        {m.network.purpose && <p>{m.network.purpose}</p>}
+        <p className="panel-note">关闭单个地址仅阻止该协议、主机和端口的组合。要禁止所有访问，请撤销网络权限。</p>
+        {m.network.realtime && <p className="panel-note">允许使用流式请求、服务器推送和 WebSocket。</p>}
         {origins(m.network).map(o=><div className="field" key={o}>
-          <div>{o}<small>{m.network?.localOrigins?.includes(o)?'本机或局域网':'公网'}{o.startsWith('http:')?' · 明文传输':''}</small></div>
+          <div>{o}<small>{m.network?.localOrigins?.includes(o)?'本机或局域网':'预计访问'}{o.startsWith('http:')?' · 明文传输':''}</small></div>
           <Toggle label={'允许访问 '+o} checked={!blockedOrigins.includes(o)} disabled={busy || revoked.includes('network')}
             onChange={on=>setBlocked(on?blockedOrigins.filter(k=>k!==o):[...blockedOrigins,o])}/>
         </div>)}
@@ -211,7 +213,9 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
 export function NetworkDetails({policy,previous}:{policy?:NetworkPolicy;previous?:NetworkPolicy}) {
   if (!policy) return null
   return <>
-    {origins(policy).map(o=><div key={o}><dt>{policy.localOrigins?.includes(o)?'本机或局域网':'公网'}</dt>
+    <div><dt>联网范围</dt><dd>{networkNotice}</dd></div>
+    {policy.purpose && <div><dt>联网用途</dt><dd>{policy.purpose}</dd></div>}
+    {origins(policy).map(o=><div key={o}><dt>{policy.localOrigins?.includes(o)?'本机或局域网':'预计访问'}</dt>
       <dd>{o}{o.startsWith('http:')?'（明文）':''}{previous && !origins(previous).includes(o) && <strong> · 新增地址</strong>}</dd></div>)}
     {policy.realtime && <div><dt>实时连接</dt><dd>流式请求、服务器推送和 WebSocket</dd></div>}
     {policy.secrets?.map(s=><div key={s.id}><dt>{s.title}</dt><dd>{s.oauth && <>在 {new URL(s.oauth.authorizeUrl).origin} 登录，申请范围 {s.oauth.scopes.join('、') || '默认'}。 </>}凭据仅发送至 {s.origin}</dd></div>)}

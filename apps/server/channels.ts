@@ -78,12 +78,8 @@ export function stream(res:IncomingMessage,sse:boolean,secrets:Set<string>):Chan
   }
 }
 
-export async function socket(url:URL,headers:Record<string,string>,signal:AbortSignal,secrets:Set<string>,
-  {address,family}:{address:string;family:number}):Promise<Channel> {
-  const options={
-    headers,family,followRedirects:false,perMessageDeflate:false,maxPayload:messageLimit,
-    rejectUnauthorized:true,lookup:(_:string,__:unknown,cb:(err:null,ip:string,family:number)=>void)=>cb(null,address,family)
-  }
+export async function socket(url:URL,headers:Record<string,string>,signal:AbortSignal,secrets:Set<string>):Promise<Channel> {
+  const options={headers,followRedirects:false,perMessageDeflate:false,maxPayload:messageLimit,rejectUnauthorized:true}
   const ws=new WebSocket(url,options)
   const queue:string[]=[]
   let wake:(()=>void)|undefined

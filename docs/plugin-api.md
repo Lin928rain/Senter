@@ -67,7 +67,7 @@ export const resources = {
 ## 3. 清单与扩展点
 
 - `apiVersion` 固定为整数 1。`version` 按三个十进制段填写。ID 由小写字母开头，可含数字和连字符。插件 ID 至少两段，以点隔开，例如 `personal.notes`。局部 ID 只有一段，同一扩展点内唯一。已发布的 ID 应保持稳定。
-- `icon` 从 Schema 的枚举选择。`permissions` 声明 storage、files、database、network、secrets、filesystem、system 中实际使用的能力。运行时按[权限与隔离](#10-权限与隔离)执行。filesystem 为预留项。联网还需[声明目标地址](#11-联网与后台同步)。**需要执行本地代码的插件必须可信。**
+- `icon` 从 Schema 的枚举选择。`permissions` 声明 storage、files、database、network、secrets、filesystem、system 中实际使用的能力。运行时按[权限与隔离](#10-权限与隔离)执行。filesystem 为预留项。联网还需[声明联网用途](#11-联网与后台同步)。**需要执行本地代码的插件必须可信。**
 - `contributes` 至少提供一项有效的扩展。页面、磁贴、设置、资源、操作、任务、搜索源和快捷操作均为数组。不使用的项可省略。
 - `pages[]` 含 id、title、可选 navigation 与 resource。navigation 为 true 时注册导航入口。页面地址为 `#/p/<插件ID>/<页面ID>`。没有导航的页面也可通过 `openPage` 打开。
 - `widgets[]` 含 id、title、description、size、minSize、可选 config 与 resource。尺寸为 [宽, 高] 网格单位。默认尺寸必须大于等于最小尺寸。范围为宽 1–24、高 2–48。每个实例分别保存 config。
@@ -334,7 +334,7 @@ v1 插件清单无需增加字段。CLI 和 MCP 使用相同的本地 HTTP 服�
 | crypto.randomUUID() | 也可从 node:crypto 具名导入 randomUUID |
 | 异步 | Promise、setTimeout 和 clearTimeout。每次调用最多同时存在 64 个定时器，结束时清理。周期任务使用 contributes.jobs |
 | structuredClone | 仅支持 JSON 数据，日期请传 ISO 字符串 |
-| 未开放 | Node 进程、环境变量、任意模块、原生扩展、命令、本机任意文件和原生网络。仅通过 context.network 访问授权地址，filesystem 仍为预留项 |
+| 未开放 | Node 进程、环境变量、任意模块、原生扩展、命令、本机任意文件和原生网络。仅通过 context.network 发起请求，filesystem 仍为预留项 |
 
 默认前端与工作台同源，可访问页面和本地 API。可选隔离模式见第 16 节。前端、开发工具和包来源都必须可信。当前不提供操作系统级沙箱、远程登录或多用户授权。
 
@@ -367,9 +367,9 @@ CLI 和 MCP 使用值为 1 的 X-PC-Agent 请求头。未配置时保留原有�
 
 ## 11. 联网与后台同步
 
-联网插件的 external 操作在 CLI 预览、MCP 和网页确认时展示当前允许的地址。AgentPreview.networkOrigins 是可能访问的范围，实际请求由插件决定。
+联网按插件授权，范围包含公网、本机和局域网。安装预览和 external 操作预览的 `networkScope: "system"` 表示使用系统网络。`AgentPreview.networkPurpose` 描述用途，`networkOrigins` 仅列出未禁用的预计地址。未列出的目标也能访问。凭据注入仍严格绑定清单中的 HTTPS 源。
 
-4.7–4.9 沿用 v1。详见[联网插件开发及验收](network.md)。旧清单只写 network 没有地址时继续离线。开发工具的 test 与 preview 不开放联网，test 把联网任务列入 skipped。安装前检查启用时立即运行的联网任务及公网、本机和局域网地址。
+4.7–4.9 沿用 v1。详见[联网插件开发及验收](network.md)。旧清单仅在 permissions 列出 network、未配置顶层 network 对象时继续离线。已有联网插件升级宿主后自动采用新范围，保留撤权和禁用地址。开发工具的 test 与 preview 不开放联网，test 把联网任务列入 skipped。安装前检查启用时立即运行的联网任务及公网、本机和局域网地址。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -403,7 +403,7 @@ files 路由要求当前 X-PC-Digest，拒绝 Agent 渠道。Agent 使用已声�
 
 | 声明或接口 | 用途 |
 | --- | --- |
-| `network.realtime: true` | 允许 context.network.stream、events 和 socket，沿用操作风险确认、精确地址和请求限额 |
+| `network.realtime: true` | 允许 context.network.stream、events 和 socket，沿用操作风险确认、禁用地址和请求限额 |
 | `contributes.jobs[].timeoutSeconds` | 1–900 的整数。每轮启用独立 Worker，可通过 await context.progress(百分比) 报告进度。GET /jobs 增加 startedAt、runId、progress 和 cancelled |
 | POST /plugins/:id/jobs/:key/run | 本机网页确认后立即启动独立任务。提交当前 X-PC-Digest，并将 X-PC-Confirm 设为 run。已有任务运行时返回 409 |
 | POST /plugins/:id/jobs/:key/cancel | 请求体为 {runId}，X-PC-Confirm 为 cancel。Agent 需 write 权限。CLI 用 `job cancel 插件ID 任务ID runId --confirm cancel`，过期编号返回 409 |

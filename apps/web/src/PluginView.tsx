@@ -1,9 +1,9 @@
 import * as React from 'react'
 import { CircleAlert } from 'lucide-react'
 import { Skeleton } from './components'
-import { API, allowedOrigins, MAX_FILE, type Data, type FileInfo, type Instance, type Json, type Page, type PluginInfo, type Widget } from '@pc/protocol'
+import { API, MAX_FILE, type Data, type FileInfo, type Instance, type Json, type Page, type PluginInfo, type Widget } from '@pc/protocol'
 import type { Frontend, Views, ViewProps } from '@pc/plugin-sdk'
-import { assetUrl, goto, messageOf, pagePath, pluginPath, request, useSystem } from './system'
+import { assetUrl, goto, messageOf, networkPrompt, pagePath, pluginPath, request, useSystem } from './system'
 
 const modules = new Map<string, Promise<Views>>()
 const IsolatedView=React.lazy(()=>import('./IsolatedView'))
@@ -86,7 +86,7 @@ function Content({ plugin, definition, instance, refreshId, searchTarget,query }
     if (!action) throw new Error('未注册的操作')
     const headers: Record<string, string> = {'x-pc-digest':digest}
     if (action.risk !== 'write') {
-      const scope=action.risk==='external' && manifest.network?'\n可访问地址\n'+allowedOrigins(plugin).join('\n'):''
+      const scope=action.risk==='external' && manifest.network?networkPrompt(plugin):''
       if (!window.confirm('确认执行「' + action.title + '」？\n' + action.description+scope)) throw new Error('已取消操作')
       headers['x-pc-confirm'] = action.risk
     }

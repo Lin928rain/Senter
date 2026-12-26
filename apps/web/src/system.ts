@@ -1,7 +1,15 @@
 import { createContext, useContext } from 'react'
-import { API } from '@pc/protocol'
+import { API, allowedOrigins, type PluginInfo } from '@pc/protocol'
 import type { Snapshot } from '@pc/protocol'
 import type { Preferences } from './theme'
+
+export const networkNotice='可访问公网、本机和局域网，包括未列出的地址。'
+export function networkPrompt(plugin:PluginInfo) {
+  const purpose=plugin.manifest.network?.purpose
+  const targets=allowedOrigins(plugin)
+  return '\n'+networkNotice+(purpose?'\n联网用途 · '+purpose:'')+
+    (targets.length?'\n预计访问\n'+targets.join('\n'):'')
+}
 
 export async function request<T>(path: string, method = 'GET', data?: unknown, extra: Record<string, string> = {}, signal?:AbortSignal): Promise<T> {
   const headers: Record<string, string> = { 'x-pc-client': '1', ...extra }

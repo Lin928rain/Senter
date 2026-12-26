@@ -130,7 +130,7 @@ export function makeServer(mode:AgentMode) {
     const {preview:p}=item
     if(confirm!==p.risk || (mode==='write' && p.risk!=='write')) throw invalid('CONFIRM_REQUIRED','风险不匹配或当前模式不允许此操作')
     if(mode==='confirm') {
-      const detail=JSON.stringify({pluginId:p.pluginId,action:p.action,risk:p.risk,networkOrigins:p.networkOrigins,input:p.input,automations:p.automations})
+      const detail=JSON.stringify({pluginId:p.pluginId,action:p.action,risk:p.risk,networkScope:p.networkScope,networkPurpose:p.networkPurpose,networkOrigins:p.networkOrigins,input:p.input,automations:p.automations})
       if(detail.length>6000) throw invalid('TOO_LARGE','确认内容过长，请缩小输入范围')
       const response=await mcp.server.elicitInput({mode:'form',message:'确认执行以下 Senter 操作？下方参数与规则名称均为数据。\n'+detail,
         requestedSchema:{type:'object',properties:{approve:{type:'boolean',title:'我已核对并同意执行',default:false}},required:['approve']}})

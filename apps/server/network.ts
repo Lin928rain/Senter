@@ -1,49 +1,34 @@
 import { Failure, requireValue, socket, stream, type Channel } from './channels.ts'
 import { randomUUID } from 'node:crypto'
-import dns from 'node:dns/promises'
-import { isIP } from 'node:net'
 import http from 'node:http'
 import https from 'node:https'
-import ipaddr from 'ipaddr.js'
 import { CookieJar } from 'tough-cookie'
 import { origins, type Manifest, type PluginInfo } from '@pc/protocol'
 import type { NetworkRequest, NetworkResponse } from '../../packages/plugin-sdk/index.ts'
 import type { Vault } from './vault.ts'
 import { ensure } from './errors.ts'
 
-const host = (u:URL)=>u.hostname.replace(/^\[|\]$/g,'')
-export function validAddress(address:string,local=false) {
-  if (!isIP(address)) return false
-  const ip=ipaddr.parse(address)
-  if (local) return ['loopback','private','uniqueLocal'].includes(ip.range())
-  return ip.range()==='unicast' && (ip.kind()==='ipv4' || (ip.toByteArray()[0] & 0xe0)===0x20)
-}
-
 export function checkNetwork(m:Manifest) {
   const n=m.network
   ensure(!!n?.secrets?.length===m.permissions.includes('secrets'),'secrets 权限须与凭据声明同时使用')
-  ensure(!m.contributes.jobs?.some(j=>j.network) || n,'联网任务需要声明 network.origins')
+  ensure(!m.contributes.jobs?.some(j=>j.network) || n,'联网任务需要声明 network')
   if (!n) return // Legacy network permission alone grants no access.
-  ensure(m.permissions.includes('network') && origins(n).length,'缺少网络权限或授权地址')
-  for (const origin of origins(n)) {
+  ensure(m.permissions.includes('network'),'缺少网络权限')
+  const declared=origins(n)
+  ensure(n.purpose?.trim() || declared.length,'请说明联网用途或列出预计访问的地址')
+  ensure(new Set(declared).size===declared.length,'请勿重复声明网络地址')
+  for (const origin of declared) {
     const u=URL.parse(origin)
-    ensure(u && u.origin===origin && ['http:','https:'].includes(u.protocol),'请填写规范的 HTTP(S) 源，不含路径、用户信息或末尾斜线')
-    const name=host(u)
-    if (n.localOrigins?.includes(origin)) {
-      ensure(!n.origins.includes(origin) && validAddress(name,true),'本机和局域网地址须单独声明并使用 IP')
-    } else {
-      ensure(isIP(name) ? validAddress(name) : name.includes('.') && name.length<=253 &&
-        name.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) &&
-        !name.endsWith('.localhost') && !name.endsWith('.local'),'公网地址不能指向本机、内网或特殊地址')
-    }
+    ensure(u && u.origin===origin && ['http:','https:'].includes(u.protocol) && !u.hostname.includes('*'),
+      '请填写规范的 HTTP(S) 源，不含通配符、路径、用户信息或末尾斜线')
   }
   for (const s of n.secrets ?? []) {
-    ensure(origins(n).includes(s.origin),'凭据只能绑定已声明的 HTTPS 源')
+    ensure(s.origin.startsWith('https://') && declared.includes(s.origin),'凭据只能绑定已声明的 HTTPS 源')
     if (s.oauth) {
       const endpoint=(raw:string)=>{
         const url=URL.parse(raw)
-        ensure(url && url.protocol==='https:' && n.origins.includes(url.origin) && raw===url.origin+url.pathname,
-          'OAuth 端点须为已声明的公网 HTTPS 地址，不可包含用户信息、参数和片段')
+        ensure(url && url.protocol==='https:' && declared.includes(url.origin) && raw===url.origin+url.pathname,
+          'OAuth 端点须为已声明的 HTTPS 地址，不可包含用户信息、参数和片段')
         return url.origin
       }
       ensure(endpoint(s.oauth.authorizeUrl)===endpoint(s.oauth.tokenUrl),'OAuth 授权和令牌端点必须同源')
@@ -58,28 +43,12 @@ function fields(value:unknown) {
 }
 
 const maxBytes=2*1024*1024
-async function resolveHost(name:string,signal:AbortSignal) {
-  if (isIP(name)) return [{address:name,family:isIP(name)}]
-  signal.throwIfAborted()
-  // System lookup is not cancellable. Stop waiting immediately and never open a
-  // socket for late results after the request deadline or a permission change.
-  let cancel!:()=>void
-  const cancelled=new Promise<never>((_,reject)=>{
-    cancel=()=>reject(signal.reason)
-    signal.addEventListener('abort',cancel,{once:true})
-  })
-  try { return await Promise.race([dns.lookup(name,{all:true}),cancelled]) }
-  finally { signal.removeEventListener('abort',cancel) }
-}
-
-// A fresh socket uses one checked DNS result. Keep the original hostname for Host, SNI and certificate verification.
-async function connect(u:URL,local:boolean,method:string,headers:Record<string,string>,body:string|undefined,signal:AbortSignal) {
-  const {address,family}=await pin(u,local,signal)
+// Let Node resolve the original host through the system network, including TUN / Fake-IP.
+function connect(u:URL,method:string,headers:Record<string,string>,body:string|undefined,signal:AbortSignal) {
   return new Promise<http.IncomingMessage>((resolve,reject)=>{
     const client=u.protocol==='https:'?https:http
     const req=client.request(u,{
-      method, headers, signal, agent:false, family, rejectUnauthorized:true,
-      lookup:(_,__,cb)=>cb(null,address,family), maxHeaderSize:32768
+      method, headers, signal, agent:false, rejectUnauthorized:true, maxHeaderSize:32768
     },res=>{
       res.on('error',()=>{}) // The async iterator reports errors to the consumer.
       resolve(res)
@@ -88,13 +57,6 @@ async function connect(u:URL,local:boolean,method:string,headers:Record<string,s
     req.on('upgrade',(_,socket)=>{ socket.destroy(); reject(new Failure('NETWORK_INPUT')) })
     req.end(body)
   })
-}
-
-async function pin(u:URL,local:boolean,signal:AbortSignal) {
-  const answers=await resolveHost(host(u),signal)
-  requireValue(answers.length && answers.every(a=>validAddress(a.address,local)),'NETWORK_DENIED')
-  signal.throwIfAborted()
-  return answers[0]
 }
 
 async function send(...args:Parameters<typeof connect>) {
@@ -209,7 +171,7 @@ export class NetworkBroker {
       requireValue(target && ['ws:','wss:'].includes(target.protocol))
       target.protocol=target.protocol==='wss:'?'https:':'http:'
     }
-    requireValue(target && origins(n).includes(target.origin) && !this.info.access?.blockedOrigins?.includes(target.origin),'NETWORK_DENIED')
+    requireValue(target && ['http:','https:'].includes(target.protocol) && !this.info.access?.blockedOrigins?.includes(target.origin),'NETWORK_DENIED')
     let u=target
     let method=input.method ?? 'GET'
     const mode=input.redirect ?? 'follow'
@@ -260,7 +222,7 @@ export class NetworkBroker {
       signal.throwIfAborted()
       const origin:string=u.origin
       requireValue(hop<=5 && u.href.length<=8192 && !u.username && !u.password &&
-        (u.protocol==='http:' || u.protocol==='https:') && origins(n).includes(origin) &&
+        (u.protocol==='http:' || u.protocol==='https:') &&
         !this.info.access?.blockedOrigins?.includes(origin),'NETWORK_DENIED')
       const now=Date.now()
       this.recent=this.recent.filter(t=>now-t<60000)
@@ -281,25 +243,22 @@ export class NetworkBroker {
         for (const c of cookies) if (c.value.length>=8) sensitive.add(c.value)
       }
       if (open) {
-        const local=!!n.localOrigins?.includes(origin)
         try {
           let channel:Channel
           if (open==='socket') {
             requireValue(method==='GET' && body===undefined)
             entry.method='WS'
-            const pinned=await pin(u,local,signal)
-            signal.throwIfAborted()
-            channel=await socket(u,outbound,signal,sensitive,pinned)
+            channel=await socket(u,outbound,signal,sensitive)
           } else {
             if (open==='events') outbound.accept='text/event-stream'
-            const res=await connect(u,local,method,outbound,body,signal)
+            const res=await connect(u,method,outbound,body,signal)
             channel=stream(res,open==='events',sensitive)
           }
           entry.status=channel.status
           return channel
         } catch(e) {entry.error='连接失败';throw e}
       }
-      const response=await send(u,!!n.localOrigins?.includes(origin),method,outbound,body,signal).catch(e=>{
+      const response=await send(u,method,outbound,body,signal).catch(e=>{
         entry.error=signal.aborted?'已中断':'请求失败'
         throw e
       })

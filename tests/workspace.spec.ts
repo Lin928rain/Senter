@@ -942,12 +942,14 @@ test('网络地址预览、凭据写入、单独禁用地址及 CLI 状态互通
   const {manifest}=await cli('inspect','dist/example.zip')
   const origin='https://example.org'
   bytes['manifest.json']=strToU8(JSON.stringify({...manifest,permissions:['storage','network','secrets'],
-    network:{origins:[origin],realtime:true,secrets:[{id:'token',title:'访问令牌',origin},
+    network:{purpose:'同步测试笔记',origins:[origin],realtime:true,secrets:[{id:'token',title:'访问令牌',origin},
       {id:'account',title:'测试帐号',origin,oauth:{authorizeUrl:origin+'/authorize',tokenUrl:origin+'/token',clientId:'test',scopes:['profile']}}]}}))
   await nav(page,'设置').click()
   await page.locator('input[type=file]').setInputFiles({name:'online.zip',mimeType:'application/zip',buffer:Buffer.from(zipSync(bytes))})
   const dialog=page.getByRole('dialog')
   await expect(dialog).toContainText(origin)
+  await expect(dialog).toContainText('同步测试笔记')
+  await expect(dialog).toContainText('本机和局域网')
   await expect(dialog).toContainText('WebSocket')
   await expect(dialog).toContainText('profile')
   await button(page,'信任并安装').click()

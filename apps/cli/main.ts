@@ -11,7 +11,7 @@ const help = `Senter · 本地客户端
   pc plugin pack <目录> [输出.zip]           类型检查后打包
   pc mcp-check                               只读启动 MCP 子进程，检查握手、服务与目录
   pc mcp-config [read|write|confirm]          输出本机 MCP 客户端配置，默认只读
-  pc preview <插件ID> call|command <能力ID> [JSON|-] 预览风险、输入及可能联动，不执行
+  pc preview <插件ID> call|command <能力ID> [JSON|-] 预览风险、输入和联动。networkScope=system 可访问公网、本机及局域网
   pc state                                   插件与布局
   pc automations                             规则与最近的运行记录
   pc automation preview <JSON|->             只读校验，返回示例与 ticket

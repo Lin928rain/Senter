@@ -2,9 +2,9 @@
 
 ## 安装与管理
 
-在设置 → 插件管理里核对目标地址、凭据用途和自动联网任务，再确认安装。地址包括协议、主机和端口。HTTP 为明文。本机与局域网服务可能提供管理功能，只授权确实需要的地址。
+在设置 → 插件管理里核对联网用途、凭据接收方和自动联网任务，再确认安装。**网络权限允许插件访问公网、本机和局域网，包括清单未列出的地址。** 升级前已授权联网的插件也获得这一范围。只安装可信插件。HTTP 为明文。
 
-点插件旁的盾牌可禁止单个地址、撤销整个联网权限、配置凭据、清除本地会话或查看最近 50 次访问的源、时间、方法和结果。记录只保存在内存。单独禁用地址后可继续读取缓存。撤销必需权限会停用插件，恢复后需手动启用。
+点插件旁的盾牌可禁止单个地址、撤销整个联网权限、配置凭据、清除本地会话或查看最近 50 次访问的源、时间、方法和结果。记录只保存在内存。单独禁用只匹配该协议、主机和端口，其他域名或 IP 仍可能到达同一服务。撤销必需权限会停用插件，恢复后需手动启用。
 
 ## 清单与代码
 
@@ -14,6 +14,7 @@
 {
   "permissions": ["storage", "network", "secrets"],
   "network": {
+    "purpose": "从用户选择的服务同步收藏条目",
     "origins": ["https://api.example.org"],
     "secrets": [{"id":"token","title":"访问令牌","origin":"https://api.example.org"}]
   },
@@ -54,10 +55,10 @@ export const resources: Backend['resources'] = {
 
 ## 请求边界
 
-- `network.origins` 为最多 32 个精确公网源，使用规范小写形式，省略默认端口和末尾斜线。禁止通配符、路径和用户信息。只用本机服务可填空数组并另设 `network.localOrigins`，该数组仅接受回环或私有 IP 的完整源，最多 32 个。公网域名解析结果须全部符合公网范围，连接固定到校验过的地址。
+- 新插件可只声明 `"network":{"purpose":"访问用户指定的服务"}` 并申请 `network` 权限。用途为 1–200 字的非空说明。兼容旧包，提供预计访问的地址时可省略用途。`origins` 和 `localOrigins` 各最多列出 32 个规范 HTTP(S) 源，省略默认端口和末尾斜线。禁止通配符、路径和用户信息。普通请求通过 Node 使用系统解析，支持 TUN 的 Fake-IP，不按 IP 范围过滤。HTTPS 仍校验证书。
 - [SDK](../packages/plugin-sdk/index.ts) 支持 GET、HEAD、POST、PUT、PATCH、DELETE，query 为字符串映射。body、json、form 互斥。凭据引用仅用于 headers 和 form，使用 `{secret:'字段ID',prefix:'可选前缀'}`。不能自设 Cookie、Host、连接控制或 X-PC-* 等请求头。请求序列化后最多 1 MiB。
 - 返回 status、headers、body。HTTP 错误状态由插件判断。正文默认 UTF-8，可指定 gbk、gb18030 或 base64，原始响应最多 2 MiB，要求服务端提供未压缩响应。返回头仅含内容类型、跳转地址、缓存、日期、重试和链接等白名单字段。禁止向日志、通知、输出或 data 写入令牌、登录响应及其他敏感内容。
-- redirect 默认 follow，最多跟随 5 次，每跳复核地址。跨源仅转到 HTTPS，清除自定义请求头且禁止转发请求体。manual 返回跳转响应，error 拒绝跳转。插件自行发起的新请求仍受相同授权限制。
+- redirect 默认 follow，最多跟随 5 次，每跳复核协议和禁用地址。跨源仅转到 HTTPS，清除自定义请求头且禁止转发请求体。manual 返回跳转响应，error 拒绝跳转。插件自行发起的新请求仍受相同授权限制。
 - 每个插件运行实例最多 4 个并发请求，每分钟 60 次，重定向计入次数。timeoutMs 默认 12000，允许 100–20000。外发操作和普通联网任务总限时 60 秒，其余普通调用 10 秒。超过总限时会停止对应 Worker。独立任务使用自己的执行时限。停用、撤销权限和调用结束会取消未完成的请求，已发生的外部副作用无法撤回。
 - 捕获请求异常时检查 code。NETWORK_DENIED 表示地址或权限不符，NETWORK_INPUT 表示请求不合法，NETWORK_TIMEOUT 表示超时，NETWORK_CANCELLED 表示取消，NETWORK_SIZE、NETWORK_LIMIT 表示过大或限流，NETWORK_REDIRECT 表示拒绝跳转，SECRET_MISSING 表示尚未配置，NETWORK_SENSITIVE 表示检测到敏感回显，NETWORK_FAILED 表示其他失败。
 - 联网任务抛错后，按连续失败次数加倍延长间隔，初始基数至少 5 秒，退避最多 1 小时且不会短于原周期。成功恢复原间隔。外发操作不会自动重放。通知页和 `node apps/cli/main.ts jobs` 可查看状态。
@@ -66,7 +67,7 @@ export const resources: Backend['resources'] = {
 
 请求设置 `session:'main'` 后启用 Cookie，名称限 1–48 个英文字母、数字、下划线或短横线。按插件、会话名和源分别保存，跨域登录需要各源独立建立会话。未设置时不保存或发送 Cookie。退出时调用 `await network.clearSession('main')` 清除本机对应会话。远端退出由插件按服务协议处理。
 
-凭据最多 16 项，每项绑定一个授权的 HTTPS 源。宿主注入凭据，插件没有读取原值的接口。选择可信的目标站点，响应回显检测无法识别所有变形或编码。命令 `node apps/cli/main.ts network 插件ID` 只列凭据 ID、会话数和最近访问记录。设置、替换或删除凭据会清除该插件的所有会话。
+凭据最多 16 项，每项绑定一个已声明的 HTTPS 源。宿主注入凭据，插件没有读取原值的接口。选择可信的目标站点，响应回显检测无法识别所有变形或编码。命令 `node apps/cli/main.ts network 插件ID` 只列凭据 ID、会话数和最近访问记录。设置、替换或删除凭据会清除该插件的所有会话。
 
 凭据与 Cookie 独立加密存储，每插件总计最多 512 KiB。Windows 使用当前用户的 [DPAPI](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata) 保护随机主密钥。其他系统须为服务进程提供 `PC_VAULT_KEY`，值为 32 个随机字节的 Base64 编码，跨重启保持一致，勿提交到仓库。缺少密钥时拒绝保存，不回退到明文。备份和自动恢复点不包含凭据或 Cookie。更换插件包和卸载会清除该插件的凭据与会话，恢复整库会清除全部。插件普通业务数据仍会进入未加密的备份。
 
@@ -78,7 +79,7 @@ export const resources: Backend['resources'] = {
 
 ## 实时连接
 
-在 network 中增设 `"realtime":true`。仍需声明精确 HTTP(S) 源和 network 权限，执行上下文必须为已确认的 external 操作或显式联网任务。WebSocket 用 ws 对应 http，wss 对应 https，主机及端口必须匹配。握手会复核禁用地址和 DNS，三种接口均不跟随重定向，不使用 Cookie 会话。可在请求头中引用已绑定的凭据。
+在 network 中增设 `"realtime":true`。仍需申请 network 权限，执行上下文必须为已确认的 external 操作或显式联网任务。WebSocket 用 ws 对应 http，wss 对应 https，按转换后的源匹配禁用地址和凭据。握手使用系统解析，三种接口均不跟随重定向，不使用 Cookie 会话。可在请求头中引用已绑定的凭据。
 
 ```ts
 const response = await network.stream({url:'https://api.example.org/report'})
@@ -149,7 +150,7 @@ export const jobs: Backend['jobs'] = {
 }
 ```
 
-1. 两个端点须同源、使用已声明的公网 HTTPS 源且无查询参数或片段。服务方需允许 `http://127.0.0.1:{动态端口}/oauth/callback`。授权地址在浏览器打开，令牌请求由宿主代理发送。请核对服务来源、授权范围和令牌接收地址。
+1. 两个端点须同源、使用已声明的 HTTPS 源且无查询参数或片段。服务方需允许 `http://127.0.0.1:{动态端口}/oauth/callback`。授权地址在浏览器打开，令牌请求由宿主代理发送。请核对服务来源、授权范围和令牌接收地址。
 2. 在插件权限面板选择「授权登录」。本机回调仅监听 IPv4 回环地址，五分钟内有效，完成后关闭。每个插件只保留最近一次待授权请求。取消或拒绝登录不会覆盖现有凭据。
 3. 服务端需返回 JSON 格式的 access_token、token_type 为 Bearer，另可提供整数秒 expires_in。插件继续用 `headers:{authorization:{secret:'account',prefix:'Bearer '}}` 发起请求。检测到过期时返回 SECRET_EXPIRED，用户需重新登录。仅保存访问令牌和已知过期时间，暂不自动刷新。旧凭据库无需迁移。
 4. 「清除授权」删除本机令牌和该插件的 Cookie，不会撤销远端授权。更新插件、卸载或恢复备份后需要重新登录。仍要信任全部已安装前端。普通 CAS 表单、网页登录 Cookie 导入和需要客户端密钥的授权方式不适用此流程。

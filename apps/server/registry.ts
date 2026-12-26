@@ -306,7 +306,7 @@ export class Registry {
     const { manifest, digest } = bundle
     const saved = this.store.saved(manifest.id)
     const current = saved?.bundle?.manifest
-    return { manifest, digest, dataVersion:saved?.dataVersion,
+    return { manifest, digest, networkScope:manifest.network?'system':undefined, dataVersion:saved?.dataVersion,
       current:current && {version:current.version, revision:saved!.revision, permissions:current.permissions,network:current.network} }
   }
 
@@ -547,7 +547,7 @@ export class Registry {
 
   networkStatus(id:string) {
     const {network,info}=this.get(id,false)
-    ensure(info.manifest.network,'未声明网络地址')
+    ensure(info.manifest.network,'未声明联网能力')
     const state=this.store.vault.load(id)
     return {configured:Object.keys(state.secrets), expires:state.expires, sessions:new Set(Object.keys(state.jars).map(k=>k.split(' ')[0])).size,
       log:network?.log ?? []}
@@ -907,7 +907,9 @@ export class Registry {
       for (const rule of automations) this.requireAgent(rule.target,'write')
     }
     return {pluginId:id,kind,key,action,title:def.title,description:def.description,risk:def.risk,input,
-      networkOrigins:def.risk==='external' && info.manifest.network?allowedOrigins(info):undefined,
+      ...(def.risk==='external' && info.manifest.network ? {
+        networkScope:'system' as const,networkPurpose:info.manifest.network.purpose,networkOrigins:allowedOrigins(info)
+      } : {}),
       revision:info.revision,digest:info.digest,version:this.version,automations}
   }
 

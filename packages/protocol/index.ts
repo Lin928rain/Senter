@@ -49,6 +49,9 @@ export interface McpConfig {
   mcpServers:{'personal-center':{command:string;args:string[];env:{PC_PORT:string}}}
 }
 export interface AgentPreview {
+  networkScope?:'system'
+  networkPurpose?:string
+  /** Unblocked declared origins, not an exhaustive list. */
   networkOrigins?:string[]
   pluginId:string
   kind:'actions'|'commands'
@@ -181,6 +184,7 @@ export interface BackupPreview {
   plugins: (Pick<Manifest,'id'|'name'|'version'|'permissions'|'network'> & { enabled: boolean })[]
 }
 export interface PackagePreview {
+  networkScope?:'system'
   manifest: Manifest
   digest: string
   current?: { version: string; revision: number; permissions: Manifest['permissions']; network?:NetworkPolicy }
@@ -221,7 +225,8 @@ export interface SecretField {
 }
 export interface NetworkPolicy {
   realtime?:boolean
-  origins:string[]
+  purpose?:string
+  origins?:string[]
   localOrigins?:string[]
   secrets?:SecretField[]
 }

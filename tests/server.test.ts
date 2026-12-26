@@ -1,10 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createServer, request as httpRequest, type IncomingMessage } from 'node:http'
 import https from 'node:https'
-import dns from 'node:dns/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import { WebSocketServer } from 'ws'
-import { validAddress } from '../apps/server/network.ts'
 import { parseManifest } from '../apps/server/validation.ts'
 import test from 'node:test'
 import type { TestContext } from 'node:test'
@@ -177,7 +175,7 @@ test('OAuth 登录只接受一次有效回调，PKCE 交换与过期令牌均留
   const oauth={clientId:'demo',authorizeUrl:auth+'/authorize',tokenUrl:auth+'/token',scopes:['profile.read','data:read']}
   m.network!.secrets![0].oauth=oauth
   assert.throws(()=>parseManifest(m))
-  m.network!.origins.push(auth)
+  m.network!.origins!.push(auth)
   for (const tokenUrl of [auth+'/token?xyz','https://example.org/token','http://login.example.org/token']) {
     const invalid=structuredClone(m)
     invalid.network!.secrets![0].oauth!.tokenUrl=tokenUrl
@@ -212,7 +210,6 @@ test('OAuth 登录只接受一次有效回调，PKCE 交换与过期令牌均留
   assert.ok(address && typeof address==='object')
   t.mock.method(https,'request',(url:URL,options:https.RequestOptions,cb:(res:IncomingMessage)=>void)=>
     httpRequest({hostname:'127.0.0.1',port:address.port,path:url.pathname,method:options.method,headers:options.headers},cb))
-  t.mock.method(dns,'lookup',async()=>[{address:'8.8.8.8',family:4}])
   const path='/plugins/demo.online',start=path+'/oauth/token'
   const approval={'x-pc-confirm':'oauth','x-pc-digest':state.plugins[0].digest}
   await api('POST',start,{},403)
@@ -305,7 +302,7 @@ test('显式实时连接支持分段 UTF-8、跨块 SSE、双向 WebSocket 和�
     {id:'7',event:'update',data:'一\n二'},{id:'7',event:'message',data:'三'}])
   assert.equal((await call('events',origin)).error,'NETWORK_PROTOCOL')
   assert.deepEqual((await call('socket',origin.replace('http:','ws:'),true)).parts,['echo 你好'])
-  assert.equal((await call('socket','ws://127.0.0.1:1/')).error,'NETWORK_DENIED')
+  assert.deepEqual((await call('socket','ws://localhost:'+a.port,true)).parts,['echo 你好'])
   assert.deepEqual((await call('stream',origin+'/live',true)).parts,['正在推送'])
   await eventually(async()=>closed)
   closed=false
@@ -620,19 +617,19 @@ function connected(origin:string):Manifest {
     contributes:{resources:[fetchCap],actions:[{...fetchCap,risk:'external'}]}}
 }
 
-test('联网清单严格区分公网、本机地址、特殊网段和凭据来源',()=>{
-  for (const name of ['127.0.0.1','::1','::ffff:127.0.0.1','10.2.3.4','172.16.5.5','192.168.1.1','169.254.169.254','fc00::1','224.0.0.1','0.0.0.0']) {
-    assert.equal(validAddress(name),false)
-  }
-  assert.equal(validAddress('8.8.8.8'),true)
+test('联网用途可独立声明，地址仅供说明，凭据仍须绑定声明的 HTTPS 源',()=>{
   const m=connected('http://127.0.0.1:4000')
   parseManifest(m)
-  for (const address of ['http://127.0.0.1','https://localhost','http://0x7f000001','https://demo:pass@example.org','https://*.com','https://example.org/abc','http://[::1]','file:///tmp']) {
+  parseManifest({...m,permissions:['network'],network:{purpose:'访问用户配置的服务'}})
+  parseManifest({...m,network:{...m.network,origins:['https://example.org','https://localhost','http://[::1]','http://198.18.0.65']}})
+  for (const network of [{},{purpose:'  '},{origins:[]},{purpose:'x'.repeat(201)}])
+    assert.throws(()=>parseManifest({...m,permissions:['network'],network}))
+  for (const address of ['http://0x7f000001','https://demo:pass@example.org','https://*.com','https://example.org/abc','file:///tmp']) {
     assert.throws(()=>parseManifest({...m,network:{...m.network,origins:['https://example.org',address]}}),address)
   }
   assert.throws(()=>parseManifest({...m,permissions:['secrets']}))
   assert.throws(()=>parseManifest({...m,permissions:['network']}))
-  assert.throws(()=>parseManifest({...m,network:{...m.network,localOrigins:['http://169.254.169.254']}}))
+  assert.throws(()=>parseManifest({...m,network:{...m.network,origins:['https://elsewhere.example']}}))
 })
 
 test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复独立会话，撤销中止在途请求',async t=>{
@@ -643,7 +640,7 @@ test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复
     if (req.url==='/wait') {started();return}
     if (req.url==='/timeout') return
     if (req.url==='/large') return res.end(Buffer.alloc(2100000))
-    if (req.url==='/deny') return res.writeHead(302,{location:'https://invalid.test/path'}).end()
+    if (req.url==='/deny') return res.writeHead(302,{location:'http://localhost/other'}).end()
     if (req.url==='/login') return res.writeHead(302,{'set-cookie':'id=sample-cookie-123; HttpOnly; Path=/',location:'/check'}).end()
     if (req.url==='/echo?q=ok') {
       let raw=''
@@ -681,6 +678,9 @@ test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复
   await api('POST',path+'/actions/sync',{url:origin},403)
   const call=async(url:string,extra:object={},status=200)=>api('POST',path+'/actions/sync',{url:origin+url,...extra},status,{'x-pc-confirm':'external'})
   assert.equal((await call('/echo',{query:{q:'ok'},form:{key:'a b'},method:'POST'})).result.body,'POST key=a+b')
+  const alternate='http://localhost:'+address.port
+  assert.equal((await call('/',{url:alternate})).result.body,'guest')
+  assert.ok((await api('GET',path+'/network')).log.some((e:{origin:string})=>e.origin===alternate))
   assert.equal((await call('/login',{session:'main'})).result.body,'signed')
   assert.equal((await call('/check',{session:'other'})).result.body,'guest')
   const stateBefore=await api('GET','/state')
@@ -698,7 +698,9 @@ test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复
   await slow
   await api('PUT',path+'/permissions',{...access,blockedOrigins:[origin]},200,{'x-pc-confirm':'permissions'})
   assert.equal((await pending).error.code,'NETWORK_CANCELLED')
-  assert.deepEqual((await api('POST',path+'/actions/sync/preview',{})).networkOrigins,['https://example.org'])
+  const preview=await api('POST',path+'/actions/sync/preview',{})
+  assert.equal(preview.networkScope,'system')
+  assert.deepEqual(preview.networkOrigins,['https://example.org'])
   await call('/check',{},422)
   const state=await api('GET',path+'/network')
   assert.ok(state.log.length>0 && !JSON.stringify(state).includes('/wait'))
@@ -711,7 +713,7 @@ test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复
   assert.deepEqual((await api('GET',path+'/network')).configured,[])
 })
 
-test('联网凭据只在宿主注入，拒绝凭据回显、混合 DNS 和超时解析',async t=>{
+test('系统网络保留域名和 TLS 校验，凭据只在宿主注入并拦截回显',async t=>{
   if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
   const {api,install}=await setup(t)
   const m=connected('http://127.0.0.1:4000')
@@ -732,7 +734,12 @@ test('联网凭据只在宿主注入，拒绝凭据回显、混合 DNS 和超时
   let calls=0
   const server=createServer((req,res)=>{
     calls++
+    if(req.url==='/other') {
+      assert.equal(req.headers.authorization,undefined)
+      return res.end('redirected')
+    }
     assert.equal(req.headers.authorization,'Bearer '+token)
+    if(req.url==='/jump') return res.writeHead(302,{location:'https://other.example/other'}).end()
     res.end(req.url==='/echo'?token:'ok')
   })
   await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
@@ -742,17 +749,14 @@ test('联网凭据只在宿主注入，拒绝凭据回显、混合 DNS 和超时
   // Replace the transport at the last boundary. The test never connects to the public address.
   t.mock.method(https,'request',(url:URL,options:https.RequestOptions,cb:(res:IncomingMessage)=>void)=>{
     assert.equal(options.rejectUnauthorized,true)
+    assert.equal(options.lookup,undefined)
+    assert.equal(url.hostname,url.pathname==='/other'?'other.example':'example.org')
     return httpRequest({hostname:'127.0.0.1',port:a.port,path:url.pathname,headers:options.headers},cb)
   })
-  const publicIp={address:'8.8.8.8',family:4}
-  const resolve=t.mock.method(dns,'lookup',async()=>[publicIp])
   assert.equal((await send('success')).body,'ok')
   assert.equal((await send('echo')).code,'NETWORK_SENSITIVE')
-  resolve.mock.mockImplementation(async()=>[publicIp,{address:'127.0.0.1',family:4}])
-  assert.equal((await send('private')).code,'NETWORK_DENIED')
-  resolve.mock.mockImplementation(()=>new Promise<never>(()=>{}))
-  assert.equal((await send('hang',120)).code,'NETWORK_TIMEOUT')
-  assert.equal(calls,2)
+  assert.equal((await send('jump')).body,'redirected')
+  assert.equal(calls,4)
 })
 
 test('联网任务按失败次数退避，存储与普通备份均不含明文密钥',async t=>{
@@ -760,7 +764,7 @@ test('联网任务按失败次数退避，存储与普通备份均不含明文�
   const {app,api,install}=await setup(t)
   const m=connected('http://127.0.0.1:3001')
   m.contributes={jobs:[{id:'fetch',title:'后台更新',network:true,intervalSeconds:1}]}
-  await install(pack(m,"export const jobs={async fetch(_,ctx){await ctx.network.request({url:'https://unlisted.test/'});return []}}"))
+  await install(pack(m,"export const jobs={async fetch(_,ctx){await ctx.network.request({url:'file:///invalid'});return []}}"))
   await eventually(async()=>!!(await api('GET','/jobs'))[0]?.runs)
   const [status]=await api('GET','/jobs')
   assert.equal(status.failures,1)
