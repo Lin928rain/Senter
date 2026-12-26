@@ -832,7 +832,7 @@ test('手机导航从零到五十个入口，支持搜索、替换、返回、�
   } finally {temp.remove()}
 })
 
-test('共享服务由使用方单独授权，网页开关与 CLI 调用一致',async({page,cli})=>{
+test('安装时默认授权已声明的共享服务，网页开关与 CLI 调用一致',async({page,cli})=>{
   const {manifest}=await cli('inspect','dist/example.zip')
   const resource={id:'summary',title:'摘要',description:'读取摘要',inputSchema:{type:'object'},outputSchema:{type:'object'}}
   async function addPlugin(id:string,name:string,contributes:object,backend:string) {
@@ -846,7 +846,8 @@ test('共享服务由使用方单独授权，网页开关与 CLI 调用一致',a
     'export const resources={summary(){return {ok:true}}}')
   await addPlugin('demo.reader','阅读器',{imports:[{id:'report',plugin:'demo.source',service:'shared'}]},
     'export const resources={async summary(_,{services}){try{return await services.call("report")}catch{return {ok:false}}}}')
-  for (const on of [true,false]) {
+  expect((await cli('read','demo.reader','summary')).result.ok).toBe(true)
+  for (const on of [false,true]) {
     await button(page,'阅读器权限').click()
     await page.getByRole('switch',{name:'授权读取 report'}).click()
     await button(page,'保存权限').click()
@@ -926,7 +927,7 @@ test('独立任务可查看进度、网页取消与重新执行、CLI 按运行�
   await button(page,'信任并安装').click()
   await nav(page,'通知').click()
   await expect(page.getByText('正在运行 · 42%')).toBeVisible()
-  page.on('dialog',dialog=>dialog.accept())
+  page.once('dialog',dialog=>dialog.accept())
   await button(page,'取消本次').click()
   await expect(page.getByText('本次已取消')).toBeVisible()
   await button(page,'立即运行').click()
@@ -943,12 +944,16 @@ test('网络地址预览、凭据写入、单独禁用地址及 CLI 状态互通
   const origin='https://example.org'
   bytes['manifest.json']=strToU8(JSON.stringify({...manifest,permissions:['storage','network','secrets'],
     network:{purpose:'同步测试笔记',origins:[origin],realtime:true,secrets:[{id:'token',title:'访问令牌',origin},
+      {id:'user',title:'用户编号',origin},
       {id:'account',title:'测试帐号',origin,oauth:{authorizeUrl:origin+'/authorize',tokenUrl:origin+'/token',clientId:'test',scopes:['profile']}}]}}))
   await nav(page,'设置').click()
   await page.locator('input[type=file]').setInputFiles({name:'online.zip',mimeType:'application/zip',buffer:Buffer.from(zipSync(bytes))})
   const dialog=page.getByRole('dialog')
   await expect(dialog).toContainText(origin)
   await expect(dialog).toContainText('同步测试笔记')
+  await expect(dialog.getByText(/安装时默认开启/)).toBeVisible()
+  await dialog.getByText('功能与访问详情').click()
+  await expect(dialog).toContainText('插件能读取服务回传的凭据或会话信息')
   await expect(dialog).toContainText('本机和局域网')
   await expect(dialog).toContainText('WebSocket')
   await expect(dialog).toContainText('profile')
@@ -962,17 +967,49 @@ test('网络地址预览、凭据写入、单独禁用地址及 CLI 状态互通
   expect(new URL(popup.url()).searchParams.get('code_challenge_method')).toBe('S256')
   await popup.close()
   await button(page,'随手记权限').click()
+  const save=button(page,'保存凭证')
+  await expect(save).toHaveCount(1)
+  await expect(save).toBeDisabled()
+  await page.getByLabel('用户编号',{exact:true}).fill('fake-test-id')
   await page.getByLabel('访问令牌',{exact:true}).fill('fake-test-token')
-  await button(page,'保存凭据').click()
+  let saves=0
+  page.on('request',req=>{if(req.method()==='PUT' && req.url().endsWith('/vault'))saves++})
+  await save.click()
   await expect(dialog).toHaveCount(0)
-  expect((await cli('network','personal.notes')).configured).toEqual(['token'])
+  expect(saves).toBe(1)
+  expect((await cli('network','personal.notes')).configured.sort()).toEqual(['token','user'])
   await button(page,'随手记权限').click()
   await expect(dialog).toContainText('已设置')
+  await expect(page.getByLabel('用户编号',{exact:true})).toHaveValue('')
   await expect(page.getByLabel('访问令牌',{exact:true})).toHaveValue('')
+  await page.getByLabel('访问令牌',{exact:true}).fill('new-test-token')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  expect((await cli('network','personal.notes')).configured.sort()).toEqual(['token','user'])
+  await button(page,'随手记权限').click()
   await page.getByRole('switch',{name:'允许访问 '+origin}).click()
   await button(page,'保存权限').click()
   await expect(dialog).toHaveCount(0)
   expect((await cli('permissions','personal.notes')).blockedOrigins).toEqual([origin])
+  const online=JSON.parse(Buffer.from(bytes['manifest.json']).toString())
+  bytes['manifest.json']=strToU8(JSON.stringify({...online,version:'2.0.0'}))
+  await page.locator('input[type=file]').setInputFiles({name:'update.zip',mimeType:'application/zip',buffer:Buffer.from(zipSync(bytes))})
+  await expect(dialog).toContainText('沿用现有设置')
+  const retain=page.getByRole('switch',{name:'保留凭据与会话'})
+  await expect(retain).toHaveAttribute('aria-checked','false')
+  await retain.click()
+  await button(page,'信任并更新').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await cli('network','personal.notes')).configured.sort()).toEqual(['token','user'])
+  const tmp=mkdtempDisposableSync(join(tmpdir(),'pc-retention-'))
+  try {
+    const file=join(tmp.path,'update.zip')
+    bytes['manifest.json']=strToU8(JSON.stringify({...online,version:'2.1.0'}))
+    writeFileSync(file,zipSync(bytes))
+    const p=await cli('inspect',file)
+    await cli('update',file,p.digest,String(p.current.revision),'--confirm','update','--keep',p.retention.token+',credentials')
+    expect((await cli('network','personal.notes')).configured.sort()).toEqual(['token','user'])
+  } finally {tmp.remove()}
 })
 
 test('插件更新可预览新增权限并回滚，网页与 CLI 导入导出互通',async ({page,cli})=>{

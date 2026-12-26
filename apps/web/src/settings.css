@@ -63,6 +63,8 @@ h3 small { margin-left:var(--s2); overflow-wrap:anywhere }
 .details { margin:var(--s3) 0; display:grid; gap:6px }
 .details > div { display:grid; grid-template-columns:min(28%,80px) 1fr; gap:var(--s2) }
 .details dd { color:var(--ink); overflow-wrap:anywhere; min-width:0 }
+.plugin-details summary { cursor:pointer; color:var(--muted); font-size:var(--sm); padding:var(--s2) 0 }
+.plugin-details summary:hover { color:var(--ink) }
 .success, .warning { padding:var(--s2) var(--s3); font-size:var(--sm); line-height:1.53847;
   display:flex; align-items:center; gap:var(--s2); border-radius:var(--r); margin-top:var(--s3) }
 .success { background:color-mix(in srgb,var(--success) 6%,var(--surface)); color:var(--success); flex-wrap:wrap }

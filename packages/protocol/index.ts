@@ -67,6 +67,8 @@ export interface AgentPreview {
   automations:Pick<AutomationRule,'id'|'name'|'source'|'event'|'target'|'command'>[]
 }
 export interface Action extends Capability {
+  /** Trusted declaration about the remote effect. Local preview/cache writes are allowed. */
+  networkReadOnly?:boolean
   risk: 'write' | 'destructive' | 'external' | 'system'
 }
 export interface Page {
@@ -183,7 +185,15 @@ export interface BackupPreview {
   retained: number
   plugins: (Pick<Manifest,'id'|'name'|'version'|'permissions'|'network'> & { enabled: boolean })[]
 }
+export type RetainKind='credentials'|'links'|'rules'
+export interface UpdateImpact {
+  token:string
+  items:{kind:RetainKind;label:string;compatible:boolean}[]
+  keepSessions:boolean
+}
 export interface PackagePreview {
+  installAccess?:PluginAccess
+  retention?:UpdateImpact
   networkScope?:'system'
   manifest: Manifest
   digest: string
@@ -217,7 +227,10 @@ export interface SearchResponse {
   issues: { pluginId: string; source: string; message: string }[]
   more: boolean
 }
+export type VaultChange = {values:Record<string,string>} | {key:string;value:string|null} | {clearSessions:true}
+export type VaultUpdate = {revision:number} & VaultChange
 export interface SecretField {
+  sessions?:string[]
   id:string
   title:string
   origin:string
@@ -264,6 +277,8 @@ export interface Manifest {
 }
 export type AgentGrant = 'read' | Action['risk']
 export interface PluginAccess {
+  /** @deprecated Accepted from old clients. Web actions use installed permissions. */
+  trustedQueries?:string[]
   revoked: ('storage' | 'files' | 'database' | 'system' | 'network' | 'secrets' | 'reminders')[]
   sandbox?:boolean
   links?:ServiceLink[]

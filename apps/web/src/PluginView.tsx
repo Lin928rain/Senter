@@ -3,7 +3,7 @@ import { CircleAlert } from 'lucide-react'
 import { Skeleton } from './components'
 import { API, MAX_FILE, type Data, type FileInfo, type Instance, type Json, type Page, type PluginInfo, type Widget } from '@pc/protocol'
 import type { Frontend, Views, ViewProps } from '@pc/plugin-sdk'
-import { assetUrl, goto, messageOf, networkPrompt, pagePath, pluginPath, request, useSystem } from './system'
+import { assetUrl, goto, messageOf, actionHeaders, pagePath, pluginPath, request, useSystem } from './system'
 
 const modules = new Map<string, Promise<Views>>()
 const IsolatedView=React.lazy(()=>import('./IsolatedView'))
@@ -84,16 +84,12 @@ function Content({ plugin, definition, instance, refreshId, searchTarget,query }
   const call = React.useCallback(async (key: string, input: Data = {}) => {
     const action = manifest.contributes.actions?.find(item => item.id === key)
     if (!action) throw new Error('未注册的操作')
-    const headers: Record<string, string> = {'x-pc-digest':digest}
-    if (action.risk !== 'write') {
-      const scope=action.risk==='external' && manifest.network?networkPrompt(plugin):''
-      if (!window.confirm('确认执行「' + action.title + '」？\n' + action.description+scope)) throw new Error('已取消操作')
-      headers['x-pc-confirm'] = action.risk
-    }
+    const headers=actionHeaders(action,digest)
+    if(!headers)throw new Error('已取消操作')
     const reply = await request<{ result: Json }>(path + '/actions/' + key, 'POST', input, headers)
     await reload()
     return reply.result
-  }, [path, manifest, reload, digest, plugin])
+  }, [path, manifest, reload, digest])
 
   React.useEffect(() => {
     let current = true

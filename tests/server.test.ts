@@ -136,8 +136,9 @@ test('插件服务仅开放授权的资源和文件，检查双方摘要、Agent
   const grant=(id:string)=>({id,consumer:state.plugins.find((p:PluginInfo)=>p.manifest.id===consumer.id).digest,provider:pk.plugins[0].digest})
   const links=[grant('summary'),grant('attachment')]
   const apply=async(where:string,change:object,status=200)=>api('PUT',where+'/permissions',{...await api('GET',where+'/permissions'),...change},status,{'x-pc-confirm':'permissions'})
-  assert.equal((await read()).error,'SERVICE_DENIED')
-  assert.equal((await info()).dependencies[0].status,'unlinked')
+  assert.deepEqual((await api('GET',path+'/permissions')).links,links)
+  assert.equal((await read()).value,'private-data')
+  assert.equal((await info()).dependencies[0].status,'ready')
   await apply(path,{links:[{...links[0],provider:'0'.repeat(64)}]},409)
   await apply(path,{links})
   await restart()
@@ -158,6 +159,21 @@ test('插件服务仅开放授权的资源和文件，检查双方摘要、Agent
   await apply(path,{links:[]})
   assert.equal((await read()).error,'SERVICE_DENIED')
   await apply(path,{links})
+
+  const selective=pack({...provider,version:'1.9.0',contributes:{...provider.contributes,services:[
+    {id:'report',title:'摘要',resource:'sync'},{id:'doc',title:'文档',file:'secret.txt'}]}},code)
+  const preview=await api('POST','/packages/inspect',selective)
+  assert.deepEqual(preview.retention.items.map((i:{compatible:boolean})=>i.compatible),[true,false])
+  const keep={'x-pc-confirm':'update','x-pc-digest':preview.digest,'x-pc-revision':String(preview.current.revision),
+    'x-pc-keep':preview.retention.token+',links'}
+  await apply(path,{links:[]})
+  await api('POST','/packages/update',selective,409,keep)
+  await apply(path,{links})
+  await api('POST','/packages/update',selective,200,keep)
+  assert.equal((await read()).n,2)
+  assert.equal((await read({file:true})).error,'SERVICE_DENIED')
+  await restart()
+  assert.equal((await read()).n,2)
   const zip=pack({...provider,version:'2.0.0'},code)
   const {digest}=await api('POST','/packages/inspect',zip)
   const {revision}=await api('GET',base)
@@ -211,6 +227,7 @@ test('OAuth 登录只接受一次有效回调，PKCE 交换与过期令牌均留
   t.mock.method(https,'request',(url:URL,options:https.RequestOptions,cb:(res:IncomingMessage)=>void)=>
     httpRequest({hostname:'127.0.0.1',port:address.port,path:url.pathname,method:options.method,headers:options.headers},cb))
   const path='/plugins/demo.online',start=path+'/oauth/token'
+  await api('PUT',path+'/vault',{revision:state.plugins[0].revision,values:{token:'not-oauth'}},400,{'x-pc-confirm':'vault'})
   const approval={'x-pc-confirm':'oauth','x-pc-digest':state.plugins[0].digest}
   await api('POST',start,{},403)
   await api('POST',start,{},403,{...approval,'x-pc-agent':'1'})
@@ -632,6 +649,29 @@ test('联网用途可独立声明，地址仅供说明，凭据仍须绑定声�
   assert.throws(()=>parseManifest({...m,network:{...m.network,origins:['https://elsewhere.example']}}))
 })
 
+test('批量保存凭证只提交一次，无效字段不引起部分保存，省略项保留',async t=>{
+  if(process.platform!=='win32')process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
+  const {api,install,restart}=await setup(t)
+  const m=connected('http://127.0.0.1:4000')
+  m.network!.secrets!.push({id:'user',title:'账号',origin:'https://example.org'})
+  const {plugins}=await install(pack(m,'export const resources={sync(){return {}}};export const actions={sync(){return {}}}'))
+  const {revision}=plugins[0],path='/plugins/demo.online'
+  const confirm={'x-pc-confirm':'vault'}
+  const values={user:'demo-user',token:'test-token'}
+  for(const invalid of [{},{user:values.user,unknown:'invalid'},{user:values.user,token:''},{user:null},{token:'x'.repeat(4097)}])
+    await api('PUT',path+'/vault',{revision,values:invalid},400,confirm)
+  await api('PUT',path+'/vault',{revision,values,clearSessions:true},400,confirm)
+  await api('PUT',path+'/vault',{revision,values},403,{...confirm,'x-pc-agent':'1'})
+  assert.deepEqual((await api('GET',path+'/network')).configured,[])
+  const saved=await api('PUT',path+'/vault',{revision,values},200,confirm)
+  assert.equal(saved.plugins[0].revision,revision+1)
+  assert.doesNotMatch(JSON.stringify(saved),/demo-user|test-token/)
+  await api('PUT',path+'/vault',{revision,values},409,confirm)
+  await api('PUT',path+'/vault',{revision:revision+1,values:{token:'replaced'}},200,confirm)
+  await restart()
+  assert.deepEqual((await api('GET',path+'/network')).configured.sort(),['token','user'])
+})
+
 test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复独立会话，撤销中止在途请求',async t=>{
   if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
   let started!:()=>void
@@ -713,15 +753,25 @@ test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复
   assert.deepEqual((await api('GET',path+'/network')).configured,[])
 })
 
-test('系统网络保留域名和 TLS 校验，凭据只在宿主注入并拦截回显',async t=>{
+test('系统网络保留域名和 TLS 校验，原样交付服务回显，跨源跳转不转发凭据',async t=>{
   if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
   const {api,install}=await setup(t)
   const m=connected('http://127.0.0.1:4000')
+  m.network!.realtime=true
   await install(pack(m,`
     export const resources={sync(){return {}}}
     export const actions={async sync(input,ctx){
-      try {return await ctx.network.request({url:'https://example.org/'+input.path,timeoutMs:input.timeout,
-        headers:{authorization:{secret:'token',prefix:'Bearer '}}})}
+      const options={url:'https://example.org/'+input.path,timeoutMs:input.timeout,
+        headers:{authorization:{secret:'token',prefix:'Bearer '}}}
+      try {
+        if(input.path==='events'||input.path==='stream'){
+          const channel=await ctx.network[input.path](options)
+          const first=await channel.read(1000)
+          await channel.close()
+          return {first}
+        }
+        return await ctx.network.request({...options,redirect:input.path==='cookie'?'manual':'follow',session:'test'})
+      }
       catch(e){return {code:e.code}}
     }}
   `))
@@ -739,6 +789,9 @@ test('系统网络保留域名和 TLS 校验，凭据只在宿主注入并拦截
       return res.end('redirected')
     }
     assert.equal(req.headers.authorization,'Bearer '+token)
+    if(req.url==='/cookie')return res.writeHead(302,{'set-cookie':'id=test-session; Path=/',location:'/home;jsessionid=test-session'}).end()
+    if(req.url==='/events')return res.writeHead(200,{'content-type':'text/event-stream'}).end('data: '+token+'\n\n')
+    if(req.url==='/stream')return res.write(token.slice(0,5))
     if(req.url==='/jump') return res.writeHead(302,{location:'https://other.example/other'}).end()
     res.end(req.url==='/echo'?token:'ok')
   })
@@ -754,9 +807,102 @@ test('系统网络保留域名和 TLS 校验，凭据只在宿主注入并拦截
     return httpRequest({hostname:'127.0.0.1',port:a.port,path:url.pathname,headers:options.headers},cb)
   })
   assert.equal((await send('success')).body,'ok')
-  assert.equal((await send('echo')).code,'NETWORK_SENSITIVE')
+  assert.equal((await send('echo')).body,token)
+  const redirect=await send('cookie')
+  assert.equal(redirect.headers.location,'/home;jsessionid=test-session')
+  assert.equal(redirect.headers['set-cookie'],undefined)
+  assert.equal((await send('events')).first.data,token)
+  assert.equal((await send('stream')).first,token.slice(0,5))
   assert.equal((await send('jump')).body,'redirected')
-  assert.equal(calls,4)
+  assert.equal(calls,7)
+  assert.doesNotMatch(JSON.stringify(await api('GET',path+'/network')),/unit-test-token-value|test-session/)
+})
+
+
+test('可信更新只保留兼容凭据和会话，网页按安装授权执行且不影响 Agent',async t=>{
+  if(process.platform!=='win32')process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
+  const server=createServer((req,res)=>{
+    if(req.url==='/start')res.setHeader('Set-Cookie','sid=sample-session; Path=/')
+    res.writeHead(200,{'X-Next-Page':'2','X-Request-ID':'sample-id','RateLimit-Remaining':'15',
+      'Connection':'close, X-Internal','X-Internal':'skip'})
+    res.end(req.headers.cookie?'online':'offline')
+  })
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const address=server.address()
+  assert.ok(address && typeof address==='object')
+  const origin='http://127.0.0.1:'+address.port
+  const {api,install,restart}=await setup(t)
+  const m=connected(origin)
+  const fields=m.network!.secrets!
+  fields[0].sessions=['first','companion']
+  fields.push({id:'other',title:'其他',origin:'https://example.org',sessions:['second']})
+  m.contributes.actions![0].networkReadOnly=true
+  m.contributes.actions!.push({...fetchCap,id:'send',risk:'external'})
+  m.contributes.commands=[{id:'fetch',title:'查询',action:'sync'}]
+  const source=`
+    export const resources={sync(){return {}}}
+    export const actions={send(){return {}},async sync({session,open},{network}){
+      return await network.request({session,url:'${origin}'+(open?'/start':'/check')})
+    }}
+  `
+  const invalid=structuredClone(m)
+  invalid.contributes.actions![0].risk='write'
+  assert.throws(()=>parseManifest(invalid))
+  const path='/plugins/'+m.id
+  const state=await install(pack(m,source))
+  const digest={'x-pc-digest':state.plugins[0].digest}
+  const access=()=>api('GET',path+'/permissions')
+  const status=()=>api('GET',path+'/network')
+  const permissions=async(input:object,code=200)=>api('PUT',path+'/permissions',{...await access(),...input},code,{'x-pc-confirm':'permissions'})
+  const configure=async(values:object)=>api('PUT',path+'/vault',{revision:(await access()).revision,values},200,{'x-pc-confirm':'vault'})
+  const run=async(session:string,open=false)=>(await api('POST',path+'/actions/sync',{session,open},200,{'x-pc-confirm':'external'})).result
+  await configure({token:'fake-a',other:'fake-b'})
+  assert.ok(!(await access()).trustedQueries)
+  const res=(await api('POST',path+'/actions/sync',{session:'first',open:true},200,digest)).result
+  assert.equal(res.headers['x-next-page'],'2')
+  assert.equal(res.headers['x-request-id'],'sample-id')
+  assert.equal(res.headers['ratelimit-remaining'],'15')
+  for(const key of ['connection','x-internal','set-cookie'])assert.ok(!(key in res.headers))
+  await api('POST',path+'/actions/send',{},200,digest)
+  await api('POST',path+'/actions/send',{},403,{...digest,'x-pc-agent':'1'})
+  await api('POST',path+'/actions/sync',{},403,{...digest,'x-pc-agent':'1'})
+  await api('POST',path+'/actions/sync',{},403)
+  await api('POST',path+'/commands/fetch',{},200,digest)
+  await permissions({blockedOrigins:['https://example.org']})
+  assert.ok(!(await access()).trustedQueries)
+  await api('POST',path+'/actions/sync',{},200,digest)
+  await permissions({trustedQueries:['sync']})
+  assert.ok(!(await access()).trustedQueries)
+  await run('second',true)
+  await run('companion',true)
+  assert.equal((await status()).sessions,3)
+  await configure({token:'new-value'})
+  assert.equal((await status()).sessions,1)
+  assert.equal((await run('first')).body,'offline')
+  assert.equal((await run('second')).body,'online')
+  async function upgrade(version:string){
+    const zip=pack({...m,version},source)
+    const {digest,current,retention}=await api('POST','/packages/inspect',zip)
+    const headers={'x-pc-confirm':'update','x-pc-digest':digest,'x-pc-revision':String(current.revision)}
+    await api('POST','/packages/update',zip,409,{...headers,'x-pc-keep':'stale,credentials'})
+    await api('POST','/packages/update',zip,200,{...headers,'x-pc-keep':retention.token+',credentials'})
+    return retention
+  }
+  assert.equal((await upgrade('2.0.0')).keepSessions,true)
+  await restart()
+  assert.equal((await run('second')).body,'online')
+  assert.equal((await status()).configured.length,2)
+  assert.ok(!(await access()).trustedQueries)
+  assert.deepEqual((await access()).blockedOrigins,['https://example.org'])
+  fields[0].origin='https://different.example.org'
+  m.network!.origins!.push(fields[0].origin)
+  assert.equal((await upgrade('3.0.0')).keepSessions,false)
+  assert.deepEqual((await status()).configured,['other'])
+  assert.equal((await status()).sessions,0)
+  m.network!.purpose='使用不同的服务'
+  await upgrade('4.0.0')
+  assert.deepEqual((await status()).configured,[])
 })
 
 test('联网任务按失败次数退避，存储与普通备份均不含明文密钥',async t=>{
@@ -1106,6 +1252,26 @@ test('明确接收自动事件才会多步联动，循环被阻止，更新后�
   assert.equal(result.runs.length,3)
   assert.equal(result.runs[0].reason,'已阻止循环触发')
   assert.equal(result.runs.filter((r:any)=>r.status==='success').length,2)
+
+  const compatible=pack({...manifest,version:'1.8.0'},backend)
+  const p=await api('POST','/packages/inspect',compatible)
+  assert.equal(p.retention.items.length,2)
+  await api('POST','/packages/update',compatible,200,{'x-pc-digest':p.digest,'x-pc-confirm':'update',
+    'x-pc-revision':String(p.current.revision),'x-pc-keep':p.retention.token+',rules'})
+  await restart()
+  const rebound=(await api('GET','/automations')).rules
+  assert.equal(rebound[0].sourceDigest,p.digest)
+  assert.equal(rebound[2].targetDigest,p.digest)
+  assert.ok(rebound.every((r:{enabled:boolean})=>r.enabled))
+  await api('POST','/plugins/demo.chain/actions/act',{})
+  await eventually(async()=> (await api('POST',tasks+'resources/tasks',{})).result.total===2)
+  const changed=pack({...manifest,version:'1.9.0',contributes:{...manifest.contributes,
+    commands:[{id:'write',title:'写入',action:'act',automatable:false}]}},backend)
+  const delta=await api('POST','/packages/inspect',changed)
+  assert.deepEqual(delta.retention.items.map((item:{compatible:boolean})=>item.compatible),[true,false])
+  await api('POST','/packages/update',changed,200,{'x-pc-digest':delta.digest,'x-pc-confirm':'update',
+    'x-pc-revision':String(delta.current.revision),'x-pc-keep':delta.retention.token+',rules'})
+  assert.deepEqual((await api('GET','/automations')).rules.map((r:{enabled:boolean})=>r.enabled),[true,true,false])
   const next=pack({...manifest,version:'2.0.0'},backend)
   const info=await api('POST','/packages/inspect',next)
   await api('POST','/packages/update',next,200,{'x-pc-digest':info.digest,'x-pc-confirm':'update','x-pc-revision':String(info.current.revision)})

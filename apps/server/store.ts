@@ -7,6 +7,7 @@ import type { Dashboard, Data, Instance, JobEvent, Notification, Snapshot } from
 import { encodeBackup, type Archive, type SavedPlugin } from './backup.ts'
 import type { Bundle } from './packages.ts'
 import { ensure } from './errors.ts'
+import type { Retention } from './retention.ts'
 import { Vault } from './vault.ts'
 import { PrivateStore } from './private-store.ts'
 import type { Reminder, ReminderChange } from '@pc/protocol'
@@ -173,26 +174,43 @@ export class Store {
 
   // Bindings are local grants. Removing either package must also invalidate a
   // grant when that exact package is reinstalled or restored by rollback.
-  private unlink(id:string) {
+  private updateGrants(id:string,next?:string,keep?:Retention) {
     const digest=this.db.prepare("SELECT json_extract(bundle,'$.digest') digest FROM plugins WHERE id=?").get(id)?.digest
     if (!digest) return
-    const rows=this.db.prepare("SELECT id,policy FROM plugin_access WHERE json_type(policy,'$.links')='array'").all()
+    const rows=this.db.prepare("SELECT id,policy FROM plugin_access WHERE id=? OR json_type(policy,'$.links')='array'").all(id)
     for (const row of rows) {
       const policy:PluginAccess=JSON.parse(String(row.policy))
-      const links=policy.links!.filter(l=>l.provider!==digest && l.consumer!==digest)
-      if (links.length===policy.links!.length) continue
-      if (links.length) policy.links=links
+      const links=policy.links?.flatMap(link=>{
+        if(link.provider!==digest && link.consumer!==digest)return [link]
+        if(!next || !keep?.links.has(row.id+'/'+link.id))return []
+        return [{...link,consumer:link.consumer===digest?next:link.consumer,provider:link.provider===digest?next:link.provider}]
+      })
+      if(row.id!==id && !policy.links?.some(link=>link.provider===digest || link.consumer===digest))continue
+      delete policy.trustedQueries
+      if (links?.length) policy.links=links
       else delete policy.links
       this.db.prepare('UPDATE plugin_access SET policy=? WHERE id=?').run(JSON.stringify(policy),row.id)
     }
   }
 
-  replace(plugin: SavedPlugin, boards: Dashboard[], reason?: 'rollback' | 'reinstall') {
+  replace(plugin: SavedPlugin, boards: Dashboard[], reason?: 'rollback' | 'reinstall',keep?:Retention,installAccess?:PluginAccess) {
     this.transaction(() => {
       if (reason) this.checkpoint(reason)
-      this.flows.pauseFor(plugin.id)
-      this.vault.remove(plugin.id)
-      this.unlink(plugin.id)
+      const digest=plugin.bundle!.digest
+      this.flows.reconcile(plugin.id,digest,keep?.rules)
+      if (!keep || !keep.keepSessions && !keep.credentials.size) this.vault.remove(plugin.id)
+      else if (!keep.keepSessions) {
+        const state=this.vault.load(plugin.id)
+        for (const key of Object.keys(state.secrets)) if(!keep.credentials.has(key)){
+          delete state.secrets[key]
+          if(state.expires)delete state.expires[key]
+        }
+        state.jars={}
+        this.vault.save(plugin.id,state)
+      }
+      this.updateGrants(plugin.id,digest,keep)
+      if(installAccess?.links?.length)
+        this.db.prepare('INSERT OR IGNORE INTO plugin_access VALUES (?,?)').run(plugin.id,JSON.stringify(installAccess))
       this.putPlugin(plugin)
       if (reason==='rollback') this.privateData.restore(plugin.id,plugin.items)
       else {
@@ -208,7 +226,7 @@ export class Store {
       this.checkpoint('restore')
       this.flows.restore(archive.rules??[])
       this.vault.removeAll()
-      this.db.exec("UPDATE plugin_access SET policy=json_remove(policy,'$.links') WHERE json_type(policy,'$.links') IS NOT NULL")
+      this.db.exec("UPDATE plugin_access SET policy=json_remove(policy,'$.links','$.trustedQueries')")
       this.db.exec('DELETE FROM plugins; DELETE FROM dashboards; DELETE FROM events; DELETE FROM items; DELETE FROM reminders')
       for (const p of archive.plugins) { this.putPlugin(p); this.privateData.restore(p.id,p.items) }
       const board = this.db.prepare('INSERT INTO dashboards(id,name,sort,revision,widgets) VALUES (?,?,?,?,?)')
@@ -225,9 +243,13 @@ export class Store {
   }
 
   // Local policy lives outside archives so importing a backup cannot undo a revocation.
-  access(id:string):PluginAccess {
+  access(id:string, initialLinks?:PluginAccess['links']):PluginAccess {
     const row = this.db.prepare('SELECT policy FROM plugin_access WHERE id=?').get(id)
-    return row ? JSON.parse(String(row.policy)) : defaultAccess()
+    // Never re-grant a service the user has already disabled, even on reinstall.
+    if(!row)return {...defaultAccess(),...(initialLinks?.length?{links:initialLinks}:{})}
+    const policy:PluginAccess=JSON.parse(String(row.policy))
+    delete policy.trustedQueries
+    return policy
   }
 
   setAccess(id:string, access:PluginAccess, enabled:boolean, revision:number) {
@@ -247,7 +269,7 @@ export class Store {
 
   uninstall(id:string, revision:number) {
     this.transaction(()=>{
-      this.unlink(id)
+      this.updateGrants(id)
       this.flows.pauseFor(id)
       this.removePlugin(id,revision)
       this.db.prepare('DELETE FROM reminders WHERE plugin=?').run(id)

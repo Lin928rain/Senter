@@ -38,6 +38,7 @@
         ]
       }
     },
+    "trustedQueries":{"description":"兼容旧客户端，已忽略。网页按安装授权执行。","type":"array","maxItems":128,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-z][a-z0-9-]{0,47}$"}},
     "blockedOrigins": {
       "type":"array", "uniqueItems":true, "maxItems":256,
       "items":{"type":"string","maxLength":300}

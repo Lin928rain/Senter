@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Bell, ChevronRight, FileText, House, LayoutGrid, Search, Settings2, Zap } from 'lucide-react'
 import { active, API, type Action, type Data, type SearchHit, type SearchResponse } from '@pc/protocol'
 import { Modal, PluginIcon } from './components'
-import { messageOf, networkPrompt, pluginPath, request, useSystem } from './system'
+import { messageOf, actionHeaders, pluginPath, request, useSystem } from './system'
 
 const labels = {board:'主页',widget:'磁贴',settings:'设置',event:'通知',content:'内容',page:'页面',command:'快捷操作',host:'快捷操作'}
 const icons = {board:House,widget:LayoutGrid,settings:Settings2,event:Bell,content:FileText,page:FileText,command:Zap,host:Zap}
@@ -36,13 +36,12 @@ function CommandForm({hit,back,close,busy,setBusy}:{
       }
       payload[field.id] = type==='boolean' ? data.has(field.id) : type==='string' ? value : Number(value)
     }
-    const scope=action.risk==='external' && plugin?.manifest.network?networkPrompt(plugin):''
-    if (action.risk!=='write' && !window.confirm('「'+hit.title+'」将'+risks[action.risk]+'。确认执行？'+scope)) return
+    const headers=actionHeaders(action,hit.digest)
+    if(!headers)return
     setBusy(true)
     setError('')
     try {
-      await request(pluginPath(hit.pluginId)+'/commands/'+command.id,'POST',payload,
-        {'x-pc-confirm':action.risk,'x-pc-digest':hit.digest})
+      await request(pluginPath(hit.pluginId)+'/commands/'+command.id,'POST',payload,headers)
       close()
       notify('已执行「'+hit.title+'」')
       await reload()
@@ -52,7 +51,7 @@ function CommandForm({hit,back,close,busy,setBusy}:{
   return <form ref={form} className="quick-form" onSubmit={e=>{e.preventDefault();if(action) void execute(e.currentTarget,action)}}>
     <div className="modal-body">
       {!action ? <p className="error" role="alert">插件已变更，请返回后重新选择。</p> : <>
-        <p className="panel-note">{hit.detail} · {risks[action.risk]}</p>
+        <p className="panel-note">{hit.detail} · {action.networkReadOnly?'联网查询':risks[action.risk]}</p>
         {action.risk!=='write' && <p className="warning">{action.description}</p>}
         {fields.map(field=>{
           const spec = properties![field.id]
@@ -75,8 +74,8 @@ function CommandForm({hit,back,close,busy,setBusy}:{
     </div>
     <footer className="modal-footer">
       <button type="button" className="btn" disabled={busy} onClick={back}><ArrowLeft/>返回</button>
-      {action && <button type="submit" className={'btn '+(action.risk==='write'?'primary':'destructive')} disabled={busy}>
-        {busy?'执行中…':action.risk==='write'?'确认执行':'检查并确认'}<ArrowRight/></button>}
+      {action && <button type="submit" className={'btn '+(action.risk==='destructive'?'destructive':'primary')} disabled={busy}>
+        {busy?'执行中…':action.risk==='destructive'?'检查并确认':'确认执行'}<ArrowRight/></button>}
     </footer>
   </form>
 }

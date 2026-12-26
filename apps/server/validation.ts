@@ -3,7 +3,8 @@ import { isDeepStrictEqual } from 'node:util'
 import addFormats from 'ajv-formats'
 import { COLUMNS, defaults, intersects, MAX_ROWS, MAX_WIDGETS, active, sameSize, sameSlot } from '@pc/protocol'
 import type { Field, Instance, JobEvent, SearchItem, Manifest, Options, PluginInfo } from '@pc/protocol'
-import type { AccessUpdate } from '@pc/protocol'
+import vaultSchema from '../../packages/protocol/vault.schema.json' with { type: 'json' }
+import type { AccessUpdate, VaultUpdate } from '@pc/protocol'
 import accessSchema from '../../packages/protocol/access.schema.json' with { type: 'json' }
 import schema from '../../packages/protocol/manifest.schema.json' with { type: 'json' }
 import { ensure, messageOf } from './errors.ts'
@@ -13,6 +14,7 @@ import type { ReminderChange } from '@pc/protocol'
 
 const ajv = new Ajv({ ownProperties: true, strict: true })
 addFormats(ajv)
+export const validVault = ajv.compile<VaultUpdate>(vaultSchema)
 export const validAccess = ajv.compile<AccessUpdate>(accessSchema)
 const validateManifest = ajv.compile<Manifest>(schema)
 export const validateEvents = ajv.compile<JobEvent[]>({
@@ -118,6 +120,7 @@ export function parseManifest(raw: unknown) {
   ensure(validateManifest(raw), '插件清单不符合规范 ' + details(validateManifest))
   const { pages = [], widgets = [], settings = [], resources = [], actions = [] } = raw.contributes
   checkNetwork(raw)
+  for(const a of actions) if(a.networkReadOnly) ensure(raw.network && a.risk==='external','只读联网查询必须声明 network 并使用 external 风险')
   unique(raw.network?.secrets ?? [],'凭据')
   ensure(pages.length + widgets.length + settings.length + resources.length + actions.length + (raw.contributes.jobs?.length ?? 0), '插件未提供任何功能')
   for (const [name, entries] of Object.entries(raw.contributes)) unique(entries, name)

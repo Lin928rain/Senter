@@ -73,6 +73,15 @@ async function send(...args:Parameters<typeof connect>) {
 
 const sessionId=/^[a-zA-Z0-9_-]{1,48}$/
 const forbidden=/^(?:host|cookie2?|connection|keep-alive|content-length|transfer-encoding|upgrade|te|trailer|expect|accept-encoding|proxy-.*|sec-.*|x-pc-.*)$/i
+// Pass through application headers. Keep cookie management and hop-by-hop fields in the host.
+function responseHeaders(raw:http.IncomingHttpHeaders) {
+  const skip=new Set(['set-cookie','set-cookie2','connection','keep-alive','proxy-connection','proxy-authenticate',
+    'proxy-authorization','te','trailer','transfer-encoding','upgrade',
+    ...(raw.connection??'').split(',').map(v=>v.trim().toLowerCase())])
+  return Object.fromEntries(Object.entries(raw).filter(([key,v])=>!skip.has(key) && v!==undefined)
+    .map(([key,v])=>[key,Array.isArray(v)?v.join(', '):v!]))
+}
+
 const redirects=[301,302,303,307,308]
 export interface NetworkLog { origin:string; method:string; time:string; status?:number; error?:string }
 
@@ -88,7 +97,7 @@ export class NetworkBroker {
     this.vault=vault
   }
 
-  // Only this host object has access to the vault. Neither raw cookies nor the key enter the VM.
+  // Vault access stays in the host. Remote responses may echo request values.
   async handle(raw:string,abort:AbortSignal) {
     let counted=false
     try {
@@ -184,7 +193,6 @@ export class NetworkBroker {
       requireValue(typeof v==='string')
       u.searchParams.set(key,v)
     }
-    const sensitive=new Set<string>()
     const inject=(v:unknown)=>{
       if (typeof v==='string') return v
       requireValue(v && typeof v==='object' && 'secret' in v)
@@ -195,7 +203,6 @@ export class NetworkBroker {
       const secret=state.secrets[v.secret]
       requireValue(typeof secret==='string','SECRET_MISSING')
       requireValue((state.expires?.[v.secret]??Infinity)>Date.now(),'SECRET_EXPIRED')
-      sensitive.add(secret)
       return prefix+secret
     }
     let headers:Record<string,string>=Object.create(null)
@@ -240,7 +247,6 @@ export class NetworkBroker {
       if (session) {
         const cookies=jar().getCookiesSync(u.href)
         if (cookies.length) outbound.cookie=cookies.map(c=>c.cookieString()).join('; ')
-        for (const c of cookies) if (c.value.length>=8) sensitive.add(c.value)
       }
       if (open) {
         try {
@@ -248,11 +254,11 @@ export class NetworkBroker {
           if (open==='socket') {
             requireValue(method==='GET' && body===undefined)
             entry.method='WS'
-            channel=await socket(u,outbound,signal,sensitive)
+            channel=await socket(u,outbound,signal)
           } else {
             if (open==='events') outbound.accept='text/event-stream'
             const res=await connect(u,method,outbound,body,signal)
-            channel=stream(res,open==='events',sensitive)
+            channel=stream(res,open==='events')
           }
           entry.status=channel.status
           return channel
@@ -267,10 +273,7 @@ export class NetworkBroker {
       entry.status=status
       if (session && received['set-cookie']?.length) {
         const cookies=jar()
-        for (const line of received['set-cookie']) {
-          const c=cookies.setCookieSync(line,u.href,{ignoreError:true})
-          if (c && c.value.length>=8) sensitive.add(c.value)
-        }
+        for (const line of received['set-cookie']) cookies.setCookieSync(line,u.href,{ignoreError:true})
         const state=this.vault.load(m.id)
         state.jars[key]=JSON.stringify(cookies.serializeSync())
         this.vault.save(m.id,state)
@@ -290,15 +293,7 @@ export class NetworkBroker {
         u=next
         continue
       }
-      const result:NetworkResponse={status,headers:{},body:encoding==='base64'?bytes.toString('base64'):new TextDecoder(encoding).decode(bytes)}
-      for (const k of ['content-type','location','etag','last-modified','retry-after','cache-control','date','link']) {
-        const v=received[k]
-        if (typeof v==='string') result.headers[k]=v
-      }
-      for (const value of sensitive) {
-        requireValue(!bytes.includes(value) && !Object.values(result.headers).some(v=>v.includes(value)),'NETWORK_SENSITIVE')
-      }
-      return result
+      return {status,headers:responseHeaders(received),body:encoding==='base64'?bytes.toString('base64'):new TextDecoder(encoding).decode(bytes)}
     }
   }
 }

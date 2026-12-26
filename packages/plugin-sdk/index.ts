@@ -20,6 +20,7 @@ export interface NetworkRequest {
   timeoutMs?:number
   encoding?:'utf-8'|'gbk'|'gb18030'|'base64'
 }
+// Responses may include credentials or session data echoed by the service.
 export interface NetworkResponse {
   status:number
   headers:Record<string,string>

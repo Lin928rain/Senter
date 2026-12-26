@@ -72,7 +72,7 @@ export const resources = {
 - `pages[]` 含 id、title、可选 navigation 与 resource。navigation 为 true 时注册导航入口。页面地址为 `#/p/<插件ID>/<页面ID>`。没有导航的页面也可通过 `openPage` 打开。
 - `widgets[]` 含 id、title、description、size、minSize、可选 config 与 resource。尺寸为 [宽, 高] 网格单位。默认尺寸必须大于等于最小尺寸。范围为宽 1–24、高 2–48。每个实例分别保存 config。
 - `settings[]` 和 `widgets[].config[]` 使用同一套表单定义。字段有 id、title、可选 description、type、default。toggle 对应布尔值，text 对应最多 512 个字符，choice 需另给 choices 数组，每项是 value 与 label 字符串。默认值须在选项中。设置通过宿主生成表单，适用于普通配置。不要在普通配置中保存凭据。
-- `resources[]` 和 `actions[]` 均含 id、title、description、inputSchema、outputSchema，可选 example 为输入示例。使用同步 JSON Schema Draft 7，输入必须是对象，建议明确 required 与 additionalProperties。可使用标准格式校验。输出必须是可序列化的 JSON。操作另填 risk，允许 write、destructive、external、system。
+- `resources[]` 和 `actions[]` 均含 id、title、description、inputSchema、outputSchema，可选 example 为输入示例。使用同步 JSON Schema Draft 7，输入必须是对象，建议明确 required 与 additionalProperties。可使用标准格式校验。输出必须是可序列化的 JSON。操作另填 risk，允许 write、destructive、external、system。声明 network 的插件可在 external 操作上设置 `networkReadOnly:true`，标明该操作只查询远端数据。插件对声明负责，宿主不按 HTTP 方法判断读写。可在本地生成预览。
 - `resource` 指同一插件已声明的资源 ID。页面默认传空对象，磁贴传完整 config。资源应接受所有合法配置。同一个读取逻辑供组件和 Agent 的 widget 命令使用。内容型视图应绑定资源，纯输入控件可以省略。
 
 ## 4. 运行时
@@ -193,7 +193,7 @@ export const jobs: Backend['jobs'] = {
 
 生产网页构建从同一份 ZIP 生成示例条目和独立文件 `/examples/<digest>.zip`。这是静态资源，不会注册或运行插件。只有点击安装示例才获取 ZIP，并按本地插件的流程调用 `/packages/inspect`，将返回的摘要与网页构建记录的摘要核对。用户确认后，`/packages/install` 再次校验同一份字节。不存在文件或摘要不一致时提示刷新，不回退到其他版本。
 
-资源和操作调用的请求体直接是对应 inputSchema 的对象，返回 `{"result": ...}`。目录中的资源地址可直接用于 CLI，例如 `node apps/cli/main.ts read pc://personal.notes/list`。风险确认使用 HTTP 头 `X-PC-Confirm`，值与实际 risk 相同。UI 和 CLI 的确认只防止误操作，不是鉴权。失败响应通常包含 `error.code` 和 `error.message`。400 表示输入不合法，403 表示来源或确认问题，404 表示目标不存在，409 表示版本冲突、未启用或重复安装，422 表示插件执行失败，502 表示返回值异常，503 表示运行时不可用。
+资源和操作调用的请求体直接是对应 inputSchema 的对象，返回 `{"result": ...}`。目录中的资源地址可直接用于 CLI，例如 `node apps/cli/main.ts read pc://personal.notes/list`。风险确认使用 HTTP 头 `X-PC-Confirm`，值与实际 risk 相同。网页使用当前插件摘要，联网和系统操作直接执行，删除或覆盖仍需确认。CLI 和 MCP 沿用各自的确认流程。失败响应通常包含 `error.code` 和 `error.message`。400 表示输入不合法，403 表示来源或确认问题，404 表示目标不存在，409 表示版本冲突、未启用或重复安装，422 表示插件执行失败，502 表示返回值异常，503 表示运行时不可用。
 
 `state.dashboards` 是按显示顺序排列的主页数组，单页含 id、name、revision、widgets。`state.dashboard` 继续返回默认主页 `home`。默认主页可以重命名和排序，不能删除。名称去除两端空白后唯一，长度 1–40。创建时版本为 0，排序同时递增两张主页的版本。删除只移除该页及其磁贴。变更接口返回新快照。启动时旧库自动补齐名称和顺序，保留原布局、插件数据和版本。每页最多 100 个实例，实例 ID 在所有主页中唯一。每项含 id、pluginId、type、config、x、y、w、h。可选 title 为实例自定义名称，最多 40 字符，填写后在磁贴底部显示，与叠放切换控件共用一行，不参与资源查询。新 id 用 UUID。坐标从 0 开始，24 列、最多 500 行。更新时保留其他实例。出现 CONFLICT 后重新读取再合并，不要循环覆盖。
 
@@ -219,7 +219,7 @@ export const jobs: Backend['jobs'] = {
 | 命令 | 接口 | 校验与结果 |
 | --- | --- | --- |
 | `inspect 包.zip` | POST /packages/inspect | 只检查，返回 manifest、digest，已有安装另含 current.version、current.revision、current.permissions。有保留数据时返回旧 dataVersion |
-| `update 包.zip digest revision --confirm update` | POST /packages/update | 同一 ZIP，X-PC-Digest 和 X-PC-Revision 来自预览 |
+| `update 包.zip digest revision --confirm update` | POST /packages/update | 同一 ZIP，X-PC-Digest 和 X-PC-Revision 来自预览。可选 `--keep <retention.token>,credentials,links,rules` 对应 X-PC-Keep，按需选一至三类，见[保留条件](plugin-permission-review.md) |
 | `rollback 插件ID revision version --confirm rollback` | POST /plugins/:id/rollback | JSON 含插件 revision 与工作台 state.version |
 | `backup 文件.pcbackup` | GET /backup | 导出当前库。加 --recovery 读取 /backup?recovery=1。CLI 拒绝覆盖已有文件 |
 | `backup-inspect 文件.pcbackup` | POST /backup/inspect | 静态校验，返回摘要 digest、当前工作台 version、备份时间、范围、插件及启停权限 |
@@ -259,7 +259,7 @@ export const jobs: Backend['jobs'] = {
 
 - 最多声明 32 个 commands。每个 command 关联当前插件已声明的 action。fields 最多 12 项，id 对应输入 Schema 顶层 properties，title 用作标签，multiline 仅适用于字符串。支持明确声明类型的 string、boolean、integer、number，必须覆盖所有必填字段。没有字段时输入须允许空对象。复杂输入请在插件页处理。
 - GET /commands 只列启用插件的快捷操作，附带插件信息、包摘要、风险和输入 Schema。宿主的添加磁贴与编辑布局只作为页面入口，Agent 通过布局接口处理。命令执行只接受 fields 声明的字段，沿用原 action 的输入输出校验、风险确认、事务及结果格式。
-- HTTP 调用时传当前包的 `x-pc-digest`，包变化返回 409。CLI 在执行前自动读取当前摘要。除 write 外还要明确确认并传 `x-pc-confirm` 或 CLI 的 `--confirm`，值为实际风险等级。搜索、选择和打开表单均不执行插件操作。
+- HTTP 调用时传当前包的 `x-pc-digest`，包变化返回 409。CLI 在执行前自动读取当前摘要。非 Agent 网页请求带当前摘要时，external 和 system 沿用安装权限。destructive 仍需 `x-pc-confirm`。CLI 调用非 write 操作仍需 `--confirm`，值为实际风险等级。搜索、选择和打开表单均不执行插件操作。
 
 ## 8. 跨插件事件和自动化
 
@@ -304,7 +304,7 @@ CLI 的 JSON 可以用 - 从标准输入传递。后三个接口请求体为 `{"
 
 - 服务在本地 SQLite 事务中把源数据与待处理事件一起提交。按入队顺序分派，目标数据与成功状态在同一事务中保存。服务重启继续处理未完成队列。目标失败不回滚来源，不自动重试。队列上限 500，超出记录失败。终态保留最近 200 条，清除事件正文和输入，错误仅保留概括原因。
 - 默认只匹配直接操作和任务。要接收上一步自动产生的事件，在后续规则设置 acceptAutomated 为 true。已访问的插件不能重复进入，最多连续三次自动写入，每次自动写入最多再排入四个后续操作。超过边界时终止相应分支并记录原因。
-- 暂停、编辑、删除使未完成的旧版本投递失效。停用、卸载、更新或回滚任一关联插件时暂停对应规则。整库备份包含规则及模板，恢复后须复核重新启用。新版本没有改变待办、随手记和系统监控的业务数据结构。
+- 暂停、编辑、删除使未完成的旧版本投递失效。停用、卸载或回滚任一关联插件时暂停对应规则。更新时只有显式选择保留且兼容的已启用规则才继续执行。整库备份包含规则及模板，恢复后须复核重新启用。新版本没有改变待办、随手记和系统监控的业务数据结构。
 
 ## 9. Agent 预览与 MCP
 
@@ -340,13 +340,13 @@ v1 插件清单无需增加字段。CLI 和 MCP 使用相同的本地 HTTP 服�
 
 ### 本机策略
 
-确认安装或更新即接受清单中已开放的必需权限，旧库沿用原声明。撤销 storage、files、database、system、network、reminders 或 secrets 后，宿主取消在途联网并等待当前串行调用结束，停用插件、停止任务并暂停关联规则。保留数据、设置和布局。恢复授权后需手动启用插件，另行恢复规则。
+首次安装默认开启清单声明的可用权限。安装预览的 installAccess 返回预计策略，包含可用服务的授权。通过「设置 → 插件管理 → 权限」统一管理。网页中的登录、联网查询、外部提交、系统操作和手动启动任务均不再弹出权限确认框。插件可自行提供业务预览和提交确认。更新和重装保留本机撤销记录。撤销 storage、files、database、system、network、reminders 或 secrets 后，宿主取消在途联网并等待当前串行调用结束，停用插件、停止任务并暂停关联规则。保留数据、设置和布局。恢复授权后需手动启用插件，另行恢复规则。
 
 策略按插件 ID 存在本机数据库独立表中。回滚、重装与恢复备份都不能覆盖本机撤销记录。缺少必需权限时保持停用，需要执行迁移时先在原版本恢复授权。跨库恢复采用目标库的策略，空库按首次安装处理。变更会更新插件 revision 和工作台 version。
 
 | 接口 | CLI |
 | --- | --- |
-| GET /plugins/:id/permissions | `permissions 插件ID` 获取 revision、revoked、agent |
+| GET /plugins/:id/permissions | `permissions 插件ID` 获取 revision、revoked、agent 和可选的 blockedOrigins、links 等策略 |
 | PUT /plugins/:id/permissions | `permissions 插件ID JSON或- --confirm permissions`，请求头 X-PC-Confirm 为 permissions |
 
 提交完整对象，见 [JSON Schema](../packages/protocol/access.schema.json)。以下示例开放读取和普通写入，未撤销后端权限。使用时替换为最新 revision。
@@ -355,7 +355,7 @@ v1 插件清单无需增加字段。CLI 和 MCP 使用相同的本地 HTTP 服�
 {"revision":3,"revoked":[],"agent":["read","write"]}
 ```
 
-revoked 支持撤销 storage、files、database、system、network、reminders 和 secrets。可选 blockedOrigins 列出禁止访问的完整源，省略则保留。agent 为空数组时隐藏插件。非空时必须含 read，可以增加 write、destructive、external、system。Agent 的 system 允许提交系统类动作，不能授予后端系统接口。策略错误返回 400，版本冲突返回 409，缺少确认或授权返回 403。
+revoked 支持撤销 storage、files、database、system、network、reminders 和 secrets。可选 blockedOrigins 列出禁止访问的完整源，省略则保留。旧客户端提交的 trustedQueries 仅做格式兼容，不再保存或使用，已有记录读出时忽略。agent 为空数组时隐藏插件。非空时必须含 read，可以增加 write、destructive、external、system。Agent 的 system 允许提交系统类动作，不能授予后端系统接口。策略错误返回 400，版本冲突返回 409，缺少确认或授权返回 403。
 
 ### Agent 调用
 
@@ -376,10 +376,10 @@ CLI 和 MCP 使用值为 1 的 X-PC-Agent 请求头。未配置时保留原有�
 | context.network.request(options) | 仅 external 操作和设置 network 为 true 的任务可用。请求和结果类型见 [SDK](../packages/plugin-sdk/index.ts) |
 | context.network.clearSession(name) | 清除本插件指定会话的所有本地 Cookie |
 | GET /plugins/:id/network | CLI `network 插件ID`。仅返回已设置凭据的 ID、会话数量和不含路径、参数及正文的近期访问记录。受 Agent read 限制 |
-| PUT /plugins/:id/vault | 仅本机管理，拒绝 Agent 渠道。需要 X-PC-Confirm 为 vault。请求体为 {revision,key,value} 或 {revision,clearSessions:true}。value 为 1–4096 字符，null 表示删除。成功后返回工作台快照 |
+| PUT /plugins/:id/vault | 仅本机管理，拒绝 Agent 渠道。需要 X-PC-Confirm 为 vault。[请求体](../packages/protocol/vault.schema.json)用 {revision,values} 一次保存 1–16 个普通凭据，values 按字段 ID 提供 1–4096 字符的非空字符串。全部成功才写入，未提交的字段保持原值。兼容 {revision,key,value}，单项 value 为 null 表示删除。{revision,clearSessions:true} 仅清会话。成功后返回工作台快照 |
 | GET /jobs | 任务状态增加 running、lastSuccess、failures、nextRun。时间为 ISO 字符串，运行状态随启用重置 |
 
-凭据和 Cookie 不进入工作台备份、自动恢复点或迁移输入。更换包、卸载、恢复备份会清除受影响插件的本地凭据和会话，需重新配置。撤销权限与停用保留凭据。
+宿主凭据库和 Cookie 存储不进入工作台备份、自动恢复点或迁移输入。插件能读取服务在响应或实时消息中回传的凭据和会话信息。不要将这些值写入普通插件数据或日志。更新可选择保留兼容的本地凭据和会话。回滚、卸载、恢复备份会清除受影响插件的本地凭据和会话。撤销权限与停用保留凭据。
 
 ## 12. 文件、记录、资源和页面
 
@@ -405,7 +405,7 @@ files 路由要求当前 X-PC-Digest，拒绝 Agent 渠道。Agent 使用已声�
 | --- | --- |
 | `network.realtime: true` | 允许 context.network.stream、events 和 socket，沿用操作风险确认、禁用地址和请求限额 |
 | `contributes.jobs[].timeoutSeconds` | 1–900 的整数。每轮启用独立 Worker，可通过 await context.progress(百分比) 报告进度。GET /jobs 增加 startedAt、runId、progress 和 cancelled |
-| POST /plugins/:id/jobs/:key/run | 本机网页确认后立即启动独立任务。提交当前 X-PC-Digest，并将 X-PC-Confirm 设为 run。已有任务运行时返回 409 |
+| POST /plugins/:id/jobs/:key/run | 在网页点击运行即启动独立任务。提交当前 X-PC-Digest，并将 X-PC-Confirm 设为 run。已有任务运行时返回 409 |
 | POST /plugins/:id/jobs/:key/cancel | 请求体为 {runId}，X-PC-Confirm 为 cancel。Agent 需 write 权限。CLI 用 `job cancel 插件ID 任务ID runId --confirm cancel`，过期编号返回 409 |
 | `network.secrets[].oauth` | 公共客户端配置 authorizeUrl、tokenUrl、clientId、scopes。GET /plugins/:id/network 的 expires 按凭据 ID 返回已知过期时间，单位为 Unix 毫秒 |
 | POST /plugins/:id/oauth/:key | 仅本机网页，要求当前 X-PC-Digest 和 X-PC-Confirm 为 oauth。返回一次性授权地址 {url}。在设置中清除授权复用 vault 的 value 为 null 操作 |
@@ -446,7 +446,7 @@ context.remind?.('appointment-17','2030-09-10T09:30:00+08:00',{
 ]}
 ```
 
-在使用方插件权限里逐项授权。授权允许使用方保存数据或通过自身已授权的网络发出数据。使用方的资源、操作、任务可调用以下接口，搜索和迁移不开放。
+首次安装使用方且没有历史策略时，已安装提供方声明的对应服务默认开启，绑定双方当前版本。服务缺失或已关闭时，之后可在使用方的插件权限面板开启。授权允许使用方保存数据或通过自身已授权的网络发出数据。使用方的资源、操作、任务可调用以下接口，搜索和迁移不开放。
 
 ```ts
 const summary = await context.services?.call('stats',{year:2030})
@@ -455,7 +455,7 @@ const csv = await context.services?.readFile('csv',{offset:0,length:65536,encodi
 
 - 资源调用在提供方的临时只读 Worker 中执行，校验输入输出 Schema。读取已提交的数据，无法联网、调用下一级服务或写入提供方。提供方版本或状态变更时丢弃结果。读取文件的 offset、length 为字节，单次至多 512 KiB，支持 utf8 或 base64。不能指定其他路径。写入仍使用已有的自动化机制。
 - 每次宿主调用至多访问 32 次服务，同时最多四个临时服务 Worker。错误码包括 SERVICE_DENIED、SERVICE_UNAVAILABLE、SERVICE_LIMIT、AGENT_DENIED。Agent 直接调用还需提供方的 read 权限。已被其他插件合法保存的数据不会随撤权收回。
-- GET /catalog 展示 services、imports。PUT /plugins/:id/permissions 的可选 links 为完整授权列表，元素为 `{id,consumer,provider}`，分别对应别名、使用方包摘要、提供方包摘要。省略保留，空数组撤销全部。本机策略不随备份导出。任一方更新、回滚、卸载或整库恢复都会解除相关授权。
+- GET /catalog 展示 services、imports。PUT /plugins/:id/permissions 的可选 links 为完整授权列表，元素为 `{id,consumer,provider}`，分别对应别名、使用方包摘要、提供方包摘要。省略保留，空数组撤销全部。本机策略不随备份导出。任一方更新时可显式保留兼容的授权并关联新摘要。其余相关授权解除。回滚、卸载或整库恢复会解除相关授权。
 
 ## 16. 隔离视图与诊断
 

@@ -16,27 +16,17 @@ export interface Channel {
   close():void
 }
 
-// Keep a possible credential prefix private until the next chunk disambiguates it.
-async function* chunks(res:IncomingMessage,secrets:Set<string>) {
+async function* chunks(res:IncomingMessage) {
   const decoder=new TextDecoder('utf-8',{fatal:true})
-  let pending='',total=0
+  let total=0
   for await (const buf of res) {
     total+=buf.length
     requireValue(total<=totalLimit,'NETWORK_SIZE')
-    pending+=decoder.decode(buf,{stream:true})
-    let keep=0
-    for (const secret of secrets) {
-      requireValue(!pending.includes(secret),'NETWORK_SENSITIVE')
-      for (let n=Math.min(pending.length,secret.length-1);n>keep;n--) {
-        if (pending.endsWith(secret.slice(0,n))) {keep=n;break}
-      }
-    }
-    const cut=pending.length-keep
-    if (cut) yield pending.slice(0,cut)
-    pending=pending.slice(cut)
+    const text=decoder.decode(buf,{stream:true})
+    if (text) yield text
   }
-  decoder.decode()
-  if (pending) yield pending
+  const tail=decoder.decode()
+  if (tail) yield tail
 }
 
 async function* events(source:AsyncIterable<string>) {
@@ -64,12 +54,12 @@ async function* events(source:AsyncIterable<string>) {
   }
 }
 
-export function stream(res:IncomingMessage,sse:boolean,secrets:Set<string>):Channel {
+export function stream(res:IncomingMessage,sse:boolean):Channel {
   if (sse && (res.statusCode!==200 || !/^text\/event-stream(?:;|$)/i.test(res.headers['content-type']??''))) {
     res.destroy()
     throw new Failure('NETWORK_PROTOCOL')
   }
-  const source=chunks(res,secrets)
+  const source=chunks(res)
   const input=sse?events(source):source
   return {
     status:res.statusCode!,
@@ -78,7 +68,7 @@ export function stream(res:IncomingMessage,sse:boolean,secrets:Set<string>):Chan
   }
 }
 
-export async function socket(url:URL,headers:Record<string,string>,signal:AbortSignal,secrets:Set<string>):Promise<Channel> {
+export async function socket(url:URL,headers:Record<string,string>,signal:AbortSignal):Promise<Channel> {
   const options={headers,followRedirects:false,perMessageDeflate:false,maxPayload:messageLimit,rejectUnauthorized:true}
   const ws=new WebSocket(url,options)
   const queue:string[]=[]
@@ -93,7 +83,6 @@ export async function socket(url:URL,headers:Record<string,string>,signal:AbortS
       requireValue(!binary,'NETWORK_PROTOCOL')
       requireValue(total<=totalLimit && queue.length<32,'NETWORK_SIZE')
       const text=buf.toString()
-      for (const secret of secrets) requireValue(!text.includes(secret),'NETWORK_SENSITIVE')
       queue.push(text)
       if (queue.length>=4) ws.pause()
       wake?.()

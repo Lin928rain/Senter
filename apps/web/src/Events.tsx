@@ -40,8 +40,8 @@ export function Events({target}:{target?:SearchHit}) {
   async function control(j:JobStatus) {
     const plugin=state.plugins.find(p=>p.manifest.id===j.pluginId)
     const mode=j.running?'cancel':'run'
-    if (!plugin || !window.confirm(j.running?'取消本次「'+j.title+'」？下次仍按计划运行，已发送的请求无法撤回。':
-      '立即运行「'+j.title+'」？'+(j.network?'任务可访问公网、本机和局域网。':''))) return
+    if (!plugin) return
+    if (j.running && !window.confirm('取消本次「'+j.title+'」？下次仍按计划运行，已发送的请求无法撤回。')) return
     setBusy(true)
     try {
       await request(pluginPath(j.pluginId)+'/jobs/'+j.id+'/'+mode,'POST',{runId:j.runId},{'x-pc-confirm':mode,'x-pc-digest':plugin.digest})

@@ -53,7 +53,7 @@ const help = `Senter · 本地客户端
   pc backup <文件.pcbackup> [--recovery]      导出当前库或上次自动备份，不覆盖文件
   pc backup-inspect <文件.pcbackup>          校验并列出恢复范围
   pc restore <文件.pcbackup> <digest> <version> --confirm restore
-  pc update <插件.zip> <digest> <revision> --confirm update
+  pc update <插件.zip> <digest> <revision> --confirm update [--keep <retention.token>,credentials,links,rules]
   pc rollback <插件ID> <revision> <version> --confirm rollback
   pc install <插件.zip> <预览所得的digest>   安装确认过的可信包
 JSON 可使用 - 从标准输入读取。通过 PC_PORT 指定服务端口，默认 4317。`
@@ -234,13 +234,14 @@ async function main(args: string[]) {
       return request('/backup/inspect','POST',await readFile(first),{'content-type':'application/octet-stream'})
     }
     case 'restore': case 'update': case 'rollback': {
-      if (args.length !== 6 || args[4] !== '--confirm' || args[5] !== command) throw new Error('需要完整参数和 --confirm '+command)
+      const keep=command==='update' && args.length===8 && args[6]==='--keep' ? args[7] : undefined
+      if ((!keep && args.length !== 6) || args[4] !== '--confirm' || args[5] !== command) throw new Error('需要完整参数和 --confirm '+command)
       const confirm = {'x-pc-confirm':command}
       const state:Snapshot = command === 'rollback'
         ? await request('/plugins/'+id(first)+'/rollback','POST',JSON.stringify({revision:Number(second),version:args[3]}),confirm)
         : command === 'restore'
         ? await request('/backup/restore','POST',await readFile(first),{...confirm,'x-pc-digest':second,'x-pc-version':args[3],'content-type':'application/octet-stream'})
-        : await request('/packages/update','POST',await readFile(first),{...confirm,'x-pc-digest':second,'x-pc-revision':args[3]})
+        : await request('/packages/update','POST',await readFile(first),{...confirm,'x-pc-digest':second,'x-pc-revision':args[3],...(keep?{'x-pc-keep':keep}:{})})
       return {version:state.version,recovery:state.recovery,plugins:state.plugins.map(p=>({
         id:p.manifest.id,version:p.manifest.version,revision:p.revision,enabled:p.enabled,rollback:p.rollback
       }))}

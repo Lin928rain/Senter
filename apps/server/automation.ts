@@ -77,9 +77,14 @@ export class AutomationStore {
       .run(rule.id,JSON.stringify(rule))
     this.prune()
   }
-  pauseFor(pluginId:string) {
+  pauseFor(pluginId:string) { this.reconcile(pluginId) }
+  reconcile(pluginId:string,digest?:string,keep?:Set<string>) {
     for(const rule of this.rules()) if(rule.enabled && (rule.source===pluginId || rule.target===pluginId)) {
-      this.put({...rule,enabled:false,revision:rule.revision+1})
+      if(digest && keep?.has(rule.id)) {
+        // Keep queued deliveries bound to the same compatible rule. In-flight calls recheck the digest.
+        const updated={...rule,revision:rule.revision+1,[rule.source===pluginId?'sourceDigest':'targetDigest']:digest}
+        this.db.prepare('UPDATE automation_rules SET definition=? WHERE id=?').run(JSON.stringify(updated),rule.id)
+      } else this.put({...rule,enabled:false,revision:rule.revision+1})
     }
   }
   restore(rules:AutomationRule[]) {

@@ -249,7 +249,9 @@ export async function buildServer(options: ServerOptions) {
     ensure(req.headers['x-pc-confirm'] === 'update','更新需要明确确认',403,'CONFIRM_REQUIRED')
     const {bundle} = await inspect(req.body)
     ensure(req.headers['x-pc-digest'] === bundle.digest,'更新包已变更，请重新预览',409,'PACKAGE_CHANGED')
-    await registry.update(bundle,Number(req.headers['x-pc-revision']))
+    const keep=req.headers['x-pc-keep']
+    ensure(keep===undefined || typeof keep==='string' && !!keep,'保留授权参数无效')
+    await registry.update(bundle,Number(req.headers['x-pc-revision']),keep)
     return snapshot(req)
   })
   app.post<Request>(API+'/plugins/:id/rollback',async req => {

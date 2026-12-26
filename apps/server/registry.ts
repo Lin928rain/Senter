@@ -6,10 +6,12 @@ import { checkMigration, type Archive, type SavedPlugin } from './backup.ts'
 import { active, missingAccess, type AgentGrant, defaults, newerVersion, type MigrationState, type PackagePreview } from '@pc/protocol'
 import type { Data, Json, JobStatus, PluginInfo, Snapshot } from '@pc/protocol'
 import type { Bundle, inspect } from './packages.ts'
-import { type Checks, parseManifest, validAccess, validSearch, validateEvents, validateOptions, validatePayload, validateWidgets } from './validation.ts'
+import { type Checks, parseManifest, validVault, validAccess, validSearch, validateEvents, validateOptions, validatePayload, validateWidgets } from './validation.ts'
 import { AppError, ensure, messageOf } from './errors.ts'
 import { Runtime } from './runtime.ts'
 import { NetworkBroker } from './network.ts'
+import { planUpdate } from './retention.ts'
+import { resetSessions } from './vault.ts'
 import { Login } from './oauth.ts'
 import { Metrics } from './diagnostics.ts'
 import { checkReminders, validTarget } from './validation.ts'
@@ -302,11 +304,27 @@ export class Registry {
     return plugin
   }
 
+  private retention(bundle:Bundle) {
+    const current=this.get(bundle.manifest.id,false).info
+    return planUpdate(current,bundle,Array.from(this.installed.values(),p=>p.info),this.store.flows.rules())
+  }
+
+  private installAccess({manifest,digest}:Bundle) {
+    const links=(manifest.contributes.imports??[]).flatMap(spec=>{
+      const target=this.installed.get(spec.plugin)?.info
+      if(!target?.manifest.contributes.services?.some(s=>s.id===spec.service))return []
+      return [{id:spec.id,consumer:digest,provider:target.digest}]
+    })
+    return this.store.access(manifest.id,links)
+  }
+
   inspect(bundle: Bundle): PackagePreview {
     const { manifest, digest } = bundle
     const saved = this.store.saved(manifest.id)
     const current = saved?.bundle?.manifest
     return { manifest, digest, networkScope:manifest.network?'system':undefined, dataVersion:saved?.dataVersion,
+      retention:current && this.retention(bundle).preview,
+      installAccess:current?undefined:this.installAccess(bundle),
       current:current && {version:current.version, revision:saved!.revision, permissions:current.permissions,network:current.network} }
   }
 
@@ -365,13 +383,13 @@ export class Registry {
     })
   }
 
-  async update(bundle: Bundle, revision: number) {
+  async update(bundle: Bundle, revision: number, keep?:string) {
     const id = bundle.manifest.id
     await this.serial(id,async () => {
       const { info } = this.get(id,false)
       ensure(info.revision === revision, '插件已经改变，请重新预览',409,'CONFLICT')
       ensure(newerVersion(bundle.manifest.version,info.manifest.version),'更新包版本必须高于当前版本',409,'NOT_NEWER')
-      await this.replace(bundle,this.store.saved(id)!, 'update')
+      await this.replace(bundle,this.store.saved(id)!, 'update',keep)
     })
   }
 
@@ -386,7 +404,7 @@ export class Registry {
     })
   }
 
-  private async replace(bundle: Bundle, saved: SavedPlugin | undefined, action: 'install'|'update'|'rollback') {
+  private async replace(bundle: Bundle, saved: SavedPlugin | undefined, action: 'install'|'update'|'rollback', keep?:string) {
     const {manifest:m} = bundle
     const id = m.id
     const version = this.version
@@ -451,7 +469,11 @@ export class Registry {
       }
       ensure(!plugin.info.error,plugin.info.error ?? '启动失败',422,'PLUGIN_ERROR')
       if (!next.enabled) { plugin.runtime?.stop(); plugin.runtime=undefined }
-      this.store.replace(next,changed,rollback ? 'rollback' : action==='install' && saved ? 'reinstall' : undefined)
+      const retained=keep?this.retention(bundle).select(keep):undefined
+      if(retained && !next.enabled)retained.rules.clear()
+      const initialAccess=action==='install'?this.installAccess(bundle):undefined
+      this.store.replace(next,changed,rollback ? 'rollback' : action==='install' && saved ? 'reinstall' : undefined,retained,initialAccess)
+      plugin.info.access=this.store.access(id)
     } catch (error) {
       plugin.runtime?.stop()
       throw error
@@ -603,7 +625,7 @@ export class Registry {
           state.expires??={}
           if (expires) state.expires[key]=expires
           else delete state.expires[key]
-          state.jars={}
+          resetSessions(state,field.sessions)
           this.cancelJobs(plugin)
           this.store.saveVault(id,info.revision,state)
           info.revision++
@@ -613,25 +635,24 @@ export class Registry {
     })
   }
 
-  async configureVault(id:string, body:Record<string,unknown>) {
+  async configureVault(id:string, body:unknown) {
+    ensure(validVault(body),'请检查凭据格式，每项须为 1 至 4096 字符')
     await this.serial(id,()=>{
       const {info}=this.get(id,false)
       const n=info.manifest.network
-      ensure(n && body && body.revision===info.revision,'插件已变化，请重新打开权限设置',409,'CONFLICT')
+      ensure(n && body.revision===info.revision,'插件已变化，请重新打开权限设置',409,'CONFLICT')
       const state=this.store.vault.load(id)
-      if (body.clearSessions!==true) {
-        const key=body.key
+      const changes = 'values' in body ? body.values : 'key' in body ? {[body.key]:body.value} : {}
+      for (const [key,value] of Object.entries(changes)) {
         const field=n.secrets?.find(s=>s.id===key)
-        ensure(typeof key==='string' && field,'凭据未声明')
-        ensure(!field.oauth || body.value===null,'请通过授权登录设置令牌')
+        ensure(field,'凭据未声明')
+        ensure(!field.oauth || value===null,'请通过授权登录设置令牌')
+        resetSessions(state,field.sessions)
         if (state.expires) delete state.expires[key]
-        if (body.value===null) delete state.secrets[key]
-        else {
-          ensure(typeof body.value==='string' && body.value.length>0 && body.value.length<=4096,'凭据长度须为 1 至 4096 字符')
-          state.secrets[key]=body.value
-        }
+        if (value===null) delete state.secrets[key]
+        else state.secrets[key]=value
       }
-      state.jars={}
+      if('clearSessions' in body)resetSessions(state)
       this.get(id,false).login?.cancel()
       this.cancelJobs(this.get(id,false))
       this.store.saveVault(id,info.revision,state)
@@ -643,8 +664,12 @@ export class Registry {
   async setAccess(id:string,input:unknown) {
     ensure(validAccess(input),'无效的权限设置')
     const existing=this.get(id,false)
-    if (input.revision===existing.info.revision && (input.revoked.length || input.blockedOrigins?.length ||
-      !input.agent.includes('external'))) existing.runtime?.cancelNetwork()
+    const current=existing.info.access!
+    if (input.revision===existing.info.revision && (
+      input.revoked.some(k=>!current.revoked.includes(k)) ||
+      input.blockedOrigins?.some(o=>!current.blockedOrigins?.includes(o)) ||
+      current.agent.includes('external') && !input.agent.includes('external')
+    )) existing.runtime?.cancelNetwork()
     await this.serial(id,()=>{
       const plugin=this.get(id,false)
       const {info}=plugin
@@ -665,11 +690,13 @@ export class Registry {
           ensure(spec && target && this.matches(info,spec,target.info,[link]),'服务或包已改变，请重新核对',409,'CONFLICT')
         }
       }
+      const previous=info.access!
+      const changed=!isDeepStrictEqual([previous.revoked,previous.agent,previous.blockedOrigins??[],!!previous.sandbox,previous.links??[]],
+        [revoked,agent,blockedOrigins??[],!!sandbox,links??[]])
       const access={revoked,agent,...(blockedOrigins?.length?{blockedOrigins}:{}),...(sandbox?{sandbox}:{}),...(links?.length?{links}:{})}
       const enabled=info.enabled && !missingAccess({...info,access})
       this.store.setAccess(id,access,enabled,revision)
-      plugin.login?.cancel()
-      this.cancelJobs(plugin)
+      if(changed){plugin.login?.cancel();this.cancelJobs(plugin)}
       if (!enabled) {
         this.unschedule(plugin)
         plugin.runtime?.stop()
@@ -939,7 +966,8 @@ export class Registry {
       ensure(runtime && check, '没有注册该能力', 404, 'UNKNOWN_CAPABILITY')
       if (kind === 'actions') {
         const action = info.manifest.contributes.actions!.find(action => action.id === key)!
-        ensure(action.risk === 'write' || confirmRisk === action.risk,
+        const installedAction=!agent && digest===info.digest && (action.risk==='external' || action.risk==='system')
+        ensure(action.risk === 'write' || confirmRisk === action.risk || installedAction,
           '该操作需要确认风险等级 ' + action.risk, 403, 'CONFIRM_REQUIRED')
       }
       validatePayload(check.input, input)

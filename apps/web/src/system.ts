@@ -1,14 +1,13 @@
 import { createContext, useContext } from 'react'
-import { API, allowedOrigins, type PluginInfo } from '@pc/protocol'
+import { API, type Action } from '@pc/protocol'
 import type { Snapshot } from '@pc/protocol'
 import type { Preferences } from './theme'
 
 export const networkNotice='可访问公网、本机和局域网，包括未列出的地址。'
-export function networkPrompt(plugin:PluginInfo) {
-  const purpose=plugin.manifest.network?.purpose
-  const targets=allowedOrigins(plugin)
-  return '\n'+networkNotice+(purpose?'\n联网用途 · '+purpose:'')+
-    (targets.length?'\n预计访问\n'+targets.join('\n'):'')
+// Permissions are granted at installation. Only irreversible changes need a second click.
+export function actionHeaders(action:Action,digest:string) {
+  if(action.risk==='destructive' && !window.confirm('确认执行「'+action.title+'」？\n'+action.description))return null
+  return {'x-pc-digest':digest,'x-pc-confirm':action.risk}
 }
 
 export async function request<T>(path: string, method = 'GET', data?: unknown, extra: Record<string, string> = {}, signal?:AbortSignal): Promise<T> {

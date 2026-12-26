@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ShieldCheck, Check, CircleAlert, History, RefreshCw, Plus, Settings2, ShieldAlert, Trash2 } from 'lucide-react'
-import { missingAccess, active, newerVersion, type PackagePreview, type Manifest, type PluginInfo } from '@pc/protocol'
-import { permissions, PluginAccess, NetworkDetails } from './PluginAccess'
+import { missingAccess, active, newerVersion, type PackagePreview, type RetainKind, type Manifest, type PluginInfo } from '@pc/protocol'
+import { descriptions, permissions, PluginAccess, NetworkDetails } from './PluginAccess'
 import { Badge, Modal, Toggle } from './components'
 import { assetUrl, messageOf, pluginPath, request, useSystem } from './system'
 import { upload, FileDrop } from './FileDrop'
@@ -16,10 +16,13 @@ async function exampleArchive() {
   return response.blob()
 }
 
-function Details({ preview }: { preview: Preview }) {
+const retentionLabels={credentials:'凭据与会话',links:'服务授权',rules:'自动化规则'}
+function Details({preview,keep,toggle}:{preview:Preview;keep:RetainKind[];toggle:(k:RetainKind)=>void}) {
   const {manifest,current,dataVersion} = preview
   const added = current ? manifest.permissions.filter(key=>!current.permissions.includes(key)) : []
+  const removed = current?.permissions.filter(key=>!manifest.permissions.includes(key)) ?? []
   const c = manifest.contributes
+  const policy=preview.installAccess
   const entries: [string, { title: string }[] | undefined][] = [
     ['页面', c.pages], ['磁贴', c.widgets], ['设置', c.settings], ['资源', c.resources], ['操作', c.actions], ['后台任务', c.jobs],
     ['联动事件', c.events], ['自动化操作', c.commands?.filter(item=>item.automatable)], ['搜索范围', c.search], ['快捷操作', c.commands]
@@ -28,29 +31,60 @@ function Details({ preview }: { preview: Preview }) {
     <div className="plugin-row plain"><Badge name={manifest.icon}/><div className="grow">
       <h3>{manifest.name}<small>{current && 'v'+current.version+' → '}v{manifest.version}</small></h3><p>{manifest.id}</p></div></div>
     <p>{manifest.description}</p>
+    <h3 className="group-label">插件权限</h3>
+    <p className="panel-note">{current?'更新后沿用你在本机关闭的权限。':'安装时默认开启以下权限，保留你之前关闭的项目。'}可在「设置 → 插件管理 → 权限」调整。</p>
     <dl className="details">
-      {entries.filter(([, items]) => items?.length).map(([name, items]) =>
-        <div key={name}><dt>{name}</dt><dd>{items!.map(item => item.title).join('、')}</dd></div>)}
-      {dataVersion && dataVersion !== (manifest.dataVersion ?? 1) && <div><dt>数据迁移</dt><dd>第 {dataVersion} 版 → 第 {manifest.dataVersion ?? 1} 版</dd></div>}
-      <div><dt>声明权限</dt><dd>{manifest.permissions.map(key => permissions[key]).join('、') || '无'}</dd></div>
+      {manifest.permissions.map(key=><div key={key}>
+        <dt>{permissions[key]}</dt>
+        <dd>{key==='filesystem'||key==='network'&&!manifest.network?'当前不可用':<>
+          {policy?.revoked.includes(key) && <strong>已关闭 · </strong>}{descriptions[key]}
+        </>}</dd>
+      </div>)}
+      {!manifest.permissions.length && !c.imports?.length && <div><dt>声明权限</dt><dd>无</dd></div>}
       {!!added.length && <div><dt>新增权限</dt><dd><strong>{added.map(k=>permissions[k]).join('、')}</strong></dd></div>}
-      <NetworkDetails policy={manifest.network} previous={current?.network}/>
-      {!!(c.pages?.length || c.widgets?.length) && <div><dt>前端运行</dt><dd>{manifest.sandbox?'强制隔离视图':'默认与工作台同源'}</dd></div>}
-      {c.services?.map(s=><div key={s.id}><dt>提供共享</dt><dd>{s.title} · {s.resource??s.file}</dd></div>)}
-      {c.imports?.map(i=><div key={'import/'+i.id}><dt>申请读取</dt><dd>{i.plugin} / {i.service} · 需另行授权</dd></div>)}
+      {!!removed.length && <div><dt>移除权限</dt><dd>{removed.map(k=>permissions[k]).join('、')}</dd></div>}
+      {current?.network?.purpose && current.network.purpose!==manifest.network?.purpose &&
+        <div><dt>原联网用途</dt><dd>{current.network.purpose}</dd></div>}
+      {manifest.network?.purpose && <div><dt>联网用途</dt><dd>{manifest.network.purpose}</dd></div>}
+      {manifest.network?.secrets?.map(s=><div key={'secret/'+s.id}><dt>{s.title}</dt><dd>{s.origin} · {s.oauth?'OAuth 登录':'手动填写'}</dd></div>)}
+      {c.imports?.map(i=><div key={'import/'+i.id}><dt>读取服务</dt><dd>{i.plugin} / {i.service} · {current?'按更新选择保留':policy?.links?.some(l=>l.id===i.id)?'默认开启':'未开启，可在服务可用后到设置开启'}</dd></div>)}
+      {dataVersion && dataVersion !== (manifest.dataVersion ?? 1) && <div><dt>数据迁移</dt><dd>第 {dataVersion} 版 → 第 {manifest.dataVersion ?? 1} 版</dd></div>}
       {c.jobs?.some(j=>j.timeoutSeconds) && <div><dt>独立任务</dt><dd>{c.jobs.filter(j=>j.timeoutSeconds).map(j=>j.title+'（最长 '+j.timeoutSeconds+' 秒）').join('、')}，启用后立即运行</dd></div>}
       {c.jobs?.some(j=>j.network) && <div><dt>自动联网</dt><dd>{c.jobs.filter(j=>j.network).map(j=>j.title+'（每 '+j.intervalSeconds+' 秒）').join('、')}，启用后立即运行</dd></div>}
     </dl>
+    <details className="plugin-details">
+      <summary>功能与访问详情</summary>
+      <dl className="details">
+        {entries.filter(([, items]) => items?.length).map(([name, items]) =>
+          <div key={name}><dt>{name}</dt><dd>{items!.map(item => item.title).join('、')}</dd></div>)}
+        <NetworkDetails policy={manifest.network} previous={current?.network}/>
+        {!!(c.pages?.length || c.widgets?.length) && <div><dt>前端运行</dt><dd>{manifest.sandbox?'强制隔离视图':'默认与工作台同源'}</dd></div>}
+        {c.services?.map(s=><div key={s.id}><dt>提供共享</dt><dd>{s.title} · {s.resource??s.file}</dd></div>)}
+      </dl>
+    </details>
     {current && <p>更新会保留启停状态，并用当前版本替换上次回滚点。</p>}
-    {current?.network && <p>更新后需重新设置凭据并登录。</p>}
+    {!!preview.retention?.items.length && <>
+      <h3>沿用现有设置</h3>
+      <p className="panel-note">只为信任的更新开启。未保留的凭据和会话会清除，服务会解除授权，规则会暂停。</p>
+      {(Object.keys(retentionLabels) as RetainKind[]).map(kind=>{
+        const items=preview.retention!.items.filter(i=>i.kind===kind)
+        if(!items.length)return null
+        return <div className="field" key={kind}>
+          <div>{retentionLabels[kind]}{items.map((i,n)=><small key={n}>{i.label} · {i.compatible?
+            (keep.includes(kind)?'保留':'不保留'):'已变更，需重新确认'}</small>)}</div>
+          <Toggle label={'保留'+retentionLabels[kind]} checked={keep.includes(kind)}
+            disabled={!items.some(i=>i.compatible)} onChange={()=>toggle(kind)}/>
+        </div>
+      })}
+    </>}
     {!current && dataVersion && <p>将沿用上次卸载时保留的数据。安装前会备份当前库，覆盖上一次自动备份。</p>}
-    <div className="warning"><ShieldAlert size={20}/><span>确认后授予已开放的后端权限，保留本机撤销记录。仅安装可信插件。</span></div>
   </div>
 }
 
 export function Plugins() {
   const { state, mutate, notify } = useSystem()
   const [access,setAccess]=useState<PluginInfo>()
+  const [keep,setKeep]=useState<RetainKind[]>([])
   const [preview, setPreview] = useState<Preview>()
   const [rollback, setRollback] = useState<{plugin:PluginInfo; version:string}>()
   const [removing, setRemoving] = useState<PluginInfo>()
@@ -85,6 +119,7 @@ export function Plugins() {
         if (!local && !digest && __PC_EXAMPLE__ && result.digest !== __PC_EXAMPLE__.digest) throw new Error('示例包与当前页面版本不一致，请刷新后重试')
         if (result.current && !newerVersion(result.manifest.version,result.current.version)) throw new Error('已安装 v'+result.current.version+'，请选择更高版本')
         if ((result.dataVersion ?? 1) > (result.manifest.dataVersion ?? 1)) throw new Error('该插件包无法读取现有数据版本')
+        setKeep([])
         setPreview({ ...result, file: blob })
       } catch (err) { setUploadError(messageOf(err)) }
       finally { setProgress(undefined) }
@@ -94,7 +129,8 @@ export function Plugins() {
     if (!preview) return
     void run(async () => {
       if (preview.current) {
-        await mutate('/packages/update','POST',preview.file,{'x-pc-confirm':'update','x-pc-digest':preview.digest,'x-pc-revision':String(preview.current.revision)})
+        await mutate('/packages/update','POST',preview.file,{'x-pc-confirm':'update','x-pc-digest':preview.digest,'x-pc-revision':String(preview.current.revision),
+          ...(keep.length && preview.retention?{'x-pc-keep':[preview.retention.token,...keep].join(',')}:{})})
         setInstalled(undefined)
         notify('已更新「'+preview.manifest.name+'」至 v'+preview.manifest.version)
         close()
@@ -153,8 +189,8 @@ export function Plugins() {
           <div className="tools">
             {update && newerVersion(update.version,m.version) && <button className="btn" disabled={busy}
               onClick={()=>inspect(undefined,pack?.digest)}><RefreshCw/>更新</button>}
-            <button className="icon-btn" aria-label={m.name+'权限'} title="管理权限" disabled={busy}
-              onClick={()=>setAccess(plugin)}><ShieldCheck/></button>
+            <button className="btn" aria-label={m.name+'权限'} title="管理权限" disabled={busy}
+              onClick={()=>setAccess(plugin)}><ShieldCheck/>权限</button>
             {plugin.rollback && <button className="icon-btn" title={'回滚至 v'+plugin.rollback.version}
               aria-label={'回滚'+m.name} disabled={busy} onClick={()=>setRollback({plugin,version:state.version})}><History/></button>}
             {active(plugin) && m.contributes.settings?.length ? <a className="icon-btn" aria-label={'设置' + m.name} title="插件设置" href={'#/settings/plugin/' + m.id}><Settings2/></a> : null}
@@ -198,7 +234,7 @@ export function Plugins() {
       </footer>
     </Modal>}
     {preview && <Modal title={preview.current ? '更新插件' : '安装插件'} close={close} busy={busy}>
-      <Details preview={preview}/>
+      <Details preview={preview} keep={keep} toggle={k=>setKeep(keep.includes(k)?keep.filter(v=>v!==k):[...keep,k])}/>
       {error && <p className="error modal-error" role="alert">{error}</p>}
       <footer className="modal-footer">
         <button className="btn" disabled={busy} onClick={close}>取消</button>

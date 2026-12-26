@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "required": ["revision"],
+  "properties": {
+    "revision": {"type":"integer","minimum":1,"maximum":9007199254740991}
+  },
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "required": ["values"],
+      "properties": {
+        "revision": {},
+        "values": {
+          "type":"object","minProperties":1,"maxProperties":16,
+          "additionalProperties":{"$ref":"#/definitions/secret"}
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["key","value"],
+      "properties": {
+        "revision": {},
+        "key":{"type":"string"},
+        "value":{"anyOf":[{"$ref":"#/definitions/secret"},{"type":"null"}]}
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["clearSessions"],
+      "properties": {"revision":{},"clearSessions":{"const":true}}
+    }
+  ],
+  "definitions": {
+    "secret":{"type":"string","minLength":1,"maxLength":4096}
+  }
+}

@@ -3,7 +3,7 @@ import { defaultAccess, missingAccess, origins, type AgentGrant, type PluginInfo
 import { Modal, Toggle } from './components'
 import { enabled,setDesktop } from './desktop'
 import { DiagnosticsPanel } from './DiagnosticsPanel'
-import type { ServiceLink } from '@pc/protocol'
+import type { ServiceLink, VaultChange } from '@pc/protocol'
 import { networkNotice, messageOf, pluginPath, request, useSystem } from './system'
 
 export const permissions = {
@@ -11,13 +11,13 @@ export const permissions = {
   files:'私有文件与缓存', database:'独立数据库',
   storage:'本地数据存储', system:'系统指标', network:'网络访问', secrets:'凭据注入', filesystem:'文件系统（未开放）'
 }
-const descriptions = {
+export const descriptions = {
   reminders:'按指定时间向本机通知中心投递提醒',
   files:'只管理本插件的附件和缓存，不能直接读取电脑目录',
   database:'仅可查询和修改本插件的数据集合',
   storage:'仅可读写该插件自己的数据',
   network:networkNotice,
-  secrets:'由宿主将凭据发送给绑定的 HTTPS 地址',
+  secrets:'宿主仅向绑定的 HTTPS 地址注入凭据。若服务回传凭据，插件能读取这些内容。',
   system:'处理器、内存、平台和开机时长'
 }
 const grants = {
@@ -45,6 +45,7 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
     blockedOrigins.length!==(initial.blockedOrigins?.length ?? 0) || blockedOrigins.some(k=>!initial.blockedOrigins?.includes(k))
   const [status,setStatus]=useState<{configured:string[];expires?:Record<string,number>;sessions:number;log:{time:string;method:string;origin:string;status?:number;error?:string}[]}>()
   const [values,setValues]=useState<Record<string,string>>({})
+  const filled=Object.entries(values).filter(([,value])=>value.length>0)
   const [usage,setUsage]=useState<StorageUsage>()
   const size=(n:number)=>n<1024?n+' B':n<1024*1024?(n/1024).toFixed(1)+' KiB':(n/1024/1024).toFixed(1)+' MiB'
   useEffect(()=>{
@@ -69,12 +70,12 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
       .then(result=>{if (live) setStatus(result)}).catch(e=>{if (live) setError(messageOf(e))})
     return ()=>{live=false}
   },[m])
-  async function vault(input:{key:string;value:string|null}|{clearSessions:true}) {
+  async function vault(input:VaultChange) {
     setBusy(true)
     try {
       await mutate(pluginPath(m.id)+'/vault','PUT',{revision,...input},{'x-pc-confirm':'vault'})
       close()
-      notify('clearSessions' in input?'已清除本地会话':'凭据已更新，旧会话已清除')
+      notify('clearSessions' in input?'已清除本地会话':'凭据已更新，关联会话已清除')
     } catch(e) { setError(messageOf(e)) }
     finally { setBusy(false) }
   }
@@ -111,7 +112,8 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
   }
   return <Modal title={m.name+' · 权限'} close={close} busy={busy}>
     <div className="modal-body access">
-      <h3>插件后端</h3>
+      <h3>插件权限</h3>
+      <p className="panel-note">安装时默认开启。关闭必需权限会停用插件。</p>
       {required.map(key=><div className="field" key={key}>
         <div>{permissions[key]}<small>{descriptions[key]}</small></div>
         <Toggle label={permissions[key]} checked={!revoked.includes(key)} disabled={busy}
@@ -130,7 +132,7 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
         }}/>
       </div>}
       {!!m.contributes.imports?.length && <><h3>读取其他插件</h3>
-        <p className="panel-note">仅授权下列服务。数据可能被此插件保存或通过已授权的地址发送。任一包摘要变化后需重新授权。</p>
+        <p className="panel-note">首次安装时默认开启已就绪的服务。可逐项关闭，更新时可选择保留兼容项。</p>
         {m.contributes.imports.map(i=>{
           const target=state.plugins.find(p=>p.manifest.id===i.plugin)
           const service=target?.manifest.contributes.services?.find(s=>s.id===i.service)
@@ -163,7 +165,7 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
             onChange={on=>setBlocked(on?blockedOrigins.filter(k=>k!==o):[...blockedOrigins,o])}/>
         </div>)}
         <h3>凭据与会话</h3>
-        <p className="panel-note">凭据保存在本机，不随备份导出。修改凭据会清除该插件的全部登录会话。{changed && '请先保存权限。'}</p>
+        <p className="panel-note">凭据仅保存在本机，不随备份导出。留空保留原值，保存会清除关联会话，未分组的凭据会清除全部会话。{changed && '请先保存权限。'}</p>
         {m.network.secrets?.map(s=>s.oauth?<div className="vault-row" key={s.id}>
           <div className="quick-field"><span>{s.title} · {status?.configured.includes(s.id)?
             (status.expires?.[s.id]??Infinity)<=Date.now()?'已过期':'已授权':'未授权'}</span>
@@ -176,11 +178,12 @@ export function PluginAccess({plugin,close}:{plugin:PluginInfo;close:()=>void}) 
         </div>:<div className="vault-row" key={s.id}>
           <label className="quick-field"><span>{s.title}<small>{status?.configured.includes(s.id)?'已设置':'未设置'} · {s.origin}</small></span>
             <input className="text-input" type="password" autoComplete="new-password" aria-label={s.title} maxLength={4096}
-              value={values[s.id] ?? ''} disabled={busy || changed} onChange={e=>setValues({...values,[s.id]:e.target.value})}/>
+              value={Object.hasOwn(values,s.id)?values[s.id]:''} disabled={busy || changed} onChange={e=>setValues({...values,[s.id]:e.target.value})}/>
           </label>
-          <button className="btn" disabled={busy || changed || !values[s.id]} onClick={()=>vault({key:s.id,value:values[s.id]})}>保存凭据</button>
           {status?.configured.includes(s.id) && <button className="btn" disabled={busy || changed} onClick={()=>vault({key:s.id,value:null})}>删除凭据</button>}
         </div>)}
+        {m.network.secrets?.some(s=>!s.oauth) && <button className="btn primary" disabled={busy || changed || !filled.length}
+          onClick={()=>vault({values:Object.fromEntries(filled)})}>保存凭证</button>}
         {status && <div className="field"><div>本地会话 · {status.sessions}</div>
           <button className="btn" disabled={busy || changed || !status.sessions} onClick={()=>vault({clearSessions:true})}>清除会话</button>
         </div>}
@@ -218,6 +221,7 @@ export function NetworkDetails({policy,previous}:{policy?:NetworkPolicy;previous
     {origins(policy).map(o=><div key={o}><dt>{policy.localOrigins?.includes(o)?'本机或局域网':'预计访问'}</dt>
       <dd>{o}{o.startsWith('http:')?'（明文）':''}{previous && !origins(previous).includes(o) && <strong> · 新增地址</strong>}</dd></div>)}
     {policy.realtime && <div><dt>实时连接</dt><dd>流式请求、服务器推送和 WebSocket</dd></div>}
-    {policy.secrets?.map(s=><div key={s.id}><dt>{s.title}</dt><dd>{s.oauth && <>在 {new URL(s.oauth.authorizeUrl).origin} 登录，申请范围 {s.oauth.scopes.join('、') || '默认'}。 </>}凭据仅发送至 {s.origin}</dd></div>)}
+    {!!policy.secrets?.length && <div><dt>响应内容</dt><dd>插件能读取服务回传的凭据或会话信息。</dd></div>}
+    {policy.secrets?.map(s=><div key={s.id}><dt>{s.title}</dt><dd>{s.oauth ? <>在 {new URL(s.oauth.authorizeUrl).origin} 使用 OAuth 登录，申请范围 {s.oauth.scopes.join('、') || '默认'}。 </> : '手动填写。'}宿主仅向 {s.origin} 注入凭据</dd></div>)}
   </>
 }
