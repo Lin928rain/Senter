@@ -1,0 +1,775 @@
+{
+  "id": "campus.usst",
+  "apiVersion": 1,
+  "name": "上理教务",
+  "version": "0.5.1",
+  "icon": "book",
+  "sandbox": true,
+  "description": "非官方上理教务。支持课表、考试、校历、学业、一网畅学和超星作业。成绩按需读取，自动刷新默认关闭。",
+  "permissions": [
+    "storage",
+    "database",
+    "reminders",
+    "network",
+    "secrets"
+  ],
+  "contributes": {
+    "events": [{"id":"send-homework","title":"发送作业到待办"}],
+    "pages": [
+      {"id":"almanac","title":"校历","resource":"almanac"},
+      {"id":"courses","title":"课程管理","resource":"courses"},
+      {
+        "id": "schedule",
+        "title": "上理教务",
+        "navigation": true,
+        "resource": "agenda"
+      },
+      {
+        "id": "exams",
+        "title": "考试",
+        "resource": "exams"
+      },
+      {
+        "id": "sources",
+        "title": "数据管理",
+        "resource": "sources"
+      },
+      {
+        "id": "detail",
+        "title": "安排详情",
+        "resource": "detail"
+      },
+      {
+        "id": "learning",
+        "title": "课程门户",
+        "resource": "learning"
+      },
+      {
+        "id": "academic",
+        "title": "学业",
+        "resource": "connection"
+      },
+      {
+        "id": "online",
+        "title": "教务连接",
+        "resource": "connection"
+      }
+    ],
+    "widgets": [
+      {"id":"feed","title":"学习动态","description":"近期作业与公告","resource":"campus","size":[8,6],"minSize":[4,3],"responsive":{"preferWidth":240,"compactRows":4,"mediumRows":5}},
+      {"id":"campus","title":"校园总览","description":"今日安排、作业和公告切换查看","resource":"campus","size":[8,6],"minSize":[4,3],"responsive":{"preferWidth":240,"compactRows":4,"mediumRows":5}},
+      {
+        "id": "next",
+        "title": "下一节",
+        "description": "上理教务 · 下一节",
+        "size": [
+          6,
+          3
+        ],
+        "minSize": [
+          4,
+          2
+        ],
+        "resource": "next",
+        "responsive": {
+          "preferWidth": 180,
+          "compactRows": 3,
+          "mediumRows": 3
+        }
+      },
+      {
+        "id": "today",
+        "title": "今日安排",
+        "description": "上理教务 · 今日安排",
+        "size": [
+          8,
+          6
+        ],
+        "minSize": [
+          5,
+          3
+        ],
+        "resource": "today",
+        "responsive": {
+          "preferWidth": 240,
+          "compactRows": 6,
+          "mediumRows": 6
+        }
+      },
+      {
+        "id": "upcoming-exams",
+        "title": "近期考试",
+        "description": "上理教务 · 近期考试",
+        "size": [
+          6,
+          4
+        ],
+        "minSize": [
+          4,
+          3
+        ],
+        "resource": "upcoming-exams",
+        "responsive": {
+          "preferWidth": 180,
+          "compactRows": 4,
+          "mediumRows": 4
+        }
+      }
+    ],
+    "resources": [
+      {"id":"almanac","title":"学期校历","description":"各学期首周周一、教学周数、放假日和补课日。","inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"terms":{"type":"array","items":{"type":"object"}},"updated":{"type":"integer"}},"required":["terms","updated"],"additionalProperties":false}},
+      {"id":"courses","title":"课程管理","description":"查询当前或指定学期的所有课程，含已停课、锁定和自定义课程。","inputSchema":{"type":"object","properties":{"term":{"type":"string"}},"required":[],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"revision":{"type":"integer"},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object"}},"undo":{"type":["object","null"]},"items":{"type":"array","items":{"type":"object"}}},"required":["revision","active","terms","undo","items"],"additionalProperties":false}},
+      {"id":"campus","title":"校园总览","description":"今日课程和考试、七天内及未定截止日期的作业、近期公告。","inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"now":{"type":"integer"},"items":{"type":"array","items":{"type":"object"}},"tasks":{"type":"array","items":{"type":"object"}},"notices":{"type":"array","items":{"type":"object"}}},"required":["now","items","tasks","notices"],"additionalProperties":false}},
+      {
+        "id": "learning",
+        "title": "课程门户",
+        "description": "本机最近一次同步的课程、作业、公告、跨平台绑定与提醒。时间为 Unix 毫秒。",
+        "inputSchema": {"type":"object","properties":{},"required":[],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"auto":{"type":"object"},"connected":{"type":"boolean"},"updated":{"type":"object","properties":{"tron":{"type":"integer"},"cx":{"type":"integer"}},"required":["tron","cx"],"additionalProperties":false},"links":{"type":"array","items":{"type":"object","properties":{"tron":{"type":"string","minLength":1,"maxLength":100},"cx":{"type":"string","minLength":1,"maxLength":100}},"required":["tron","cx"],"additionalProperties":false}},"courses":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":100},"name":{"type":"string"},"classId":{"type":"string"},"courseId":{"type":"string"}},"required":["id","name","classId","courseId"],"additionalProperties":false}},"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":100},"course":{"type":"string"},"title":{"type":"string"},"due":{"type":["integer","null"]},"done":{"type":"boolean"},"minutes":{"type":"integer"},"sent":{"type":"boolean"}},"required":["id","course","title","due","done","minutes","sent"],"additionalProperties":false}},"notices":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":100},"course":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},"time":{"type":["integer","null"]}},"required":["id","course","title","body","time"],"additionalProperties":false}}},"required":["revision","connected","updated","links","courses","tasks","notices"],"additionalProperties":false}
+      },
+      {
+        "id": "sources",
+        "title": "数据管理",
+        "description": "本机学期、当前学期编号、修订号与可撤销批次",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":64},"updated":{"type":"integer"},"count":{"type":"integer"}},"required":["id","name","updated","count"],"additionalProperties":false}},"undo":{"type":["object","null"]}},"required":["revision","active","terms","undo"],"additionalProperties":false}
+      },
+      {
+        "id": "agenda",
+        "title": "课表",
+        "description": "当前或指定学期的课程与考试，可按时间区间相交筛选。起止为 Unix 毫秒，导入记录不保证完整",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "kind": {
+              "enum": [
+                "course",
+                "exam"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":64},"updated":{"type":"integer"},"count":{"type":"integer"}},"required":["id","name","updated","count"],"additionalProperties":false}},"undo":{"type":["object","null"]},"now":{"type":"integer"},"courseCount":{"type":"integer"},"examCount":{"type":"integer"},"coverage":{"type":"object"},"conflicts":{"type":"array","items":{"type":"string","format":"uuid"}},"items":{"type":"array","items":{"type":"object","properties":{"term":{"type":"string","format":"uuid"},"ref":{"type":"string","format":"uuid"},"title":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"kind":{"enum":["course","exam"]},"place":{"type":"string"},"teacher":{"type":"string"},"week":{"type":"string"},"slots":{"type":"string"},"semester":{"type":"string"},"session":{"type":"string"},"updated":{"type":"integer"},"minutes":{"type":"integer"}},"required":["term","ref","title","start","end","kind","place","teacher","week","slots","semester","session","updated","minutes"],"additionalProperties":false}}},"required":["revision","active","terms","undo","now","courseCount","examCount","coverage","conflicts","items"],"additionalProperties":false},
+        "example": {
+          "from": "2026-11-18T12:00:00+08:00",
+          "to": "2026-11-18T18:00:00+08:00",
+          "kind": "course"
+        }
+      },
+      {
+        "id": "next",
+        "title": "下一节",
+        "description": "当前及接下来的一项安排，时间为 Unix 毫秒",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":64},"updated":{"type":"integer"},"count":{"type":"integer"}},"required":["id","name","updated","count"],"additionalProperties":false}},"undo":{"type":["object","null"]},"now":{"type":"integer"},"courseCount":{"type":"integer"},"examCount":{"type":"integer"},"coverage":{"type":"object"},"conflicts":{"type":"array","items":{"type":"string","format":"uuid"}},"items":{"type":"array","items":{"type":"object","properties":{"term":{"type":"string","format":"uuid"},"ref":{"type":"string","format":"uuid"},"title":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"kind":{"enum":["course","exam"]},"place":{"type":"string"},"teacher":{"type":"string"},"week":{"type":"string"},"slots":{"type":"string"},"semester":{"type":"string"},"session":{"type":"string"},"updated":{"type":"integer"},"minutes":{"type":"integer"}},"required":["term","ref","title","start","end","kind","place","teacher","week","slots","semester","session","updated","minutes"],"additionalProperties":false}}},"required":["revision","active","terms","undo","now","courseCount","examCount","coverage","conflicts","items"],"additionalProperties":false}
+      },
+      {
+        "id": "today",
+        "title": "今日安排",
+        "description": "上海时间当天的安排，时间为 Unix 毫秒",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":64},"updated":{"type":"integer"},"count":{"type":"integer"}},"required":["id","name","updated","count"],"additionalProperties":false}},"undo":{"type":["object","null"]},"now":{"type":"integer"},"courseCount":{"type":"integer"},"examCount":{"type":"integer"},"coverage":{"type":"object"},"conflicts":{"type":"array","items":{"type":"string","format":"uuid"}},"items":{"type":"array","items":{"type":"object","properties":{"term":{"type":"string","format":"uuid"},"ref":{"type":"string","format":"uuid"},"title":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"kind":{"enum":["course","exam"]},"place":{"type":"string"},"teacher":{"type":"string"},"week":{"type":"string"},"slots":{"type":"string"},"semester":{"type":"string"},"session":{"type":"string"},"updated":{"type":"integer"},"minutes":{"type":"integer"}},"required":["term","ref","title","start","end","kind","place","teacher","week","slots","semester","session","updated","minutes"],"additionalProperties":false}}},"required":["revision","active","terms","undo","now","courseCount","examCount","coverage","conflicts","items"],"additionalProperties":false}
+      },
+      {
+        "id": "exams",
+        "title": "考试",
+        "description": "所选学期的全部考试，时间为 Unix 毫秒",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":64},"updated":{"type":"integer"},"count":{"type":"integer"}},"required":["id","name","updated","count"],"additionalProperties":false}},"undo":{"type":["object","null"]},"now":{"type":"integer"},"courseCount":{"type":"integer"},"examCount":{"type":"integer"},"coverage":{"type":"object"},"conflicts":{"type":"array","items":{"type":"string","format":"uuid"}},"items":{"type":"array","items":{"type":"object","properties":{"term":{"type":"string","format":"uuid"},"ref":{"type":"string","format":"uuid"},"title":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"kind":{"enum":["course","exam"]},"place":{"type":"string"},"teacher":{"type":"string"},"week":{"type":"string"},"slots":{"type":"string"},"semester":{"type":"string"},"session":{"type":"string"},"updated":{"type":"integer"},"minutes":{"type":"integer"}},"required":["term","ref","title","start","end","kind","place","teacher","week","slots","semester","session","updated","minutes"],"additionalProperties":false}}},"required":["revision","active","terms","undo","now","courseCount","examCount","coverage","conflicts","items"],"additionalProperties":false}
+      },
+      {
+        "id": "upcoming-exams",
+        "title": "近期考试",
+        "description": "尚未结束的考试，时间为 Unix 毫秒",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":64},"updated":{"type":"integer"},"count":{"type":"integer"}},"required":["id","name","updated","count"],"additionalProperties":false}},"undo":{"type":["object","null"]},"now":{"type":"integer"},"courseCount":{"type":"integer"},"examCount":{"type":"integer"},"coverage":{"type":"object"},"conflicts":{"type":"array","items":{"type":"string","format":"uuid"}},"items":{"type":"array","items":{"type":"object","properties":{"term":{"type":"string","format":"uuid"},"ref":{"type":"string","format":"uuid"},"title":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"kind":{"enum":["course","exam"]},"place":{"type":"string"},"teacher":{"type":"string"},"week":{"type":"string"},"slots":{"type":"string"},"semester":{"type":"string"},"session":{"type":"string"},"updated":{"type":"integer"},"minutes":{"type":"integer"}},"required":["term","ref","title","start","end","kind","place","teacher","week","slots","semester","session","updated","minutes"],"additionalProperties":false}}},"required":["revision","active","terms","undo","now","courseCount","examCount","coverage","conflicts","items"],"additionalProperties":false}
+      },
+      {
+        "id": "detail",
+        "title": "安排详情",
+        "description": "按 ref 读取，考试可能包含座位，失效返回空项",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"active":{"type":"string"},"terms":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":64},"updated":{"type":"integer"},"count":{"type":"integer"}},"required":["id","name","updated","count"],"additionalProperties":false}},"undo":{"type":["object","null"]},"item":{"anyOf":[{"type":"object","properties":{"term":{"type":"string","format":"uuid"},"ref":{"type":"string","format":"uuid"},"title":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"kind":{"enum":["course","exam"]},"place":{"type":"string"},"teacher":{"type":"string"},"week":{"type":"string"},"slots":{"type":"string"},"semester":{"type":"string"},"session":{"type":"string"},"updated":{"type":"integer"},"minutes":{"type":"integer"},"seat":{"type":"string"}},"required":["term","ref","title","start","end","kind","place","teacher","week","slots","semester","session","updated","minutes","seat"],"additionalProperties":false},{"type":"null"}]},"source":{"type":"string"}},"required":["revision","active","terms","undo","item"],"additionalProperties":false}
+      },
+      {
+        "id": "preview-import",
+        "title": "预览日历",
+        "description": "只读核对上理 ICS，choices 按行下标选择旧 ref、add 或 skip",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 524288
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 36
+              },
+              "maxItems": 400
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"kind":{"enum":["course","exam"]},"semester":{"type":"string"},"rows":{"type":"array","items":{"type":"object"}},"missing":{"type":"integer"},"duplicates":{"type":"integer"},"conflicts":{"type":"integer"},"reminderChanges":{"type":"integer"},"blocked":{"type":"string"}},"required":["revision","kind","semester","rows","missing","duplicates","conflicts","reminderChanges","blocked"],"additionalProperties":false},
+        "example": {
+          "text": "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:course_1_w11_d3_n3@usst.jwgl\nDTSTART;TZID=Asia/Shanghai:20261118T094500\nDTEND;TZID=Asia/Shanghai:20261118T115500\nSUMMARY:数据结构\nLOCATION:第二教学楼 302\nDESCRIPTION:教师: 张老师\\n节次: 第3-5节\\n周次: 第11周\\n学期: 2026-2027-1\nEND:VEVENT\nEND:VCALENDAR"
+        }
+      },
+      {
+        "id": "connection",
+        "title": "连接状态",
+        "description": "上次核对状态、学期、待确认批次及自动刷新配置，不含个人身份信息",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"connected":{"type":"boolean"},"revision":{"type":"integer"},"active":{"type":"string"},"terms":{"type":"array"},"course":{"type":["object","null"]},"exam":{"type":["object","null"]},"pending":{"type":["object","null"]},"notice":{"type":"string"}},"required":["connected","revision","active","terms","course","exam","pending"],"additionalProperties":false}
+      },
+      {
+        "id": "review-sync",
+        "title": "核对教务变化",
+        "description": "按待确认批次标识核对，疑似重复的记录按行传入旧 ref、add 或 skip",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "choices": {
+              "type": "array",
+              "maxItems": 400,
+              "items": {
+                "type": "string",
+                "maxLength": 36
+              }
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer","minimum":0},"kind":{"enum":["course","exam"]},"semester":{"type":"string"},"rows":{"type":"array","items":{"type":"object"}},"missing":{"type":"integer"},"duplicates":{"type":"integer"},"conflicts":{"type":"integer"},"reminderChanges":{"type":"integer"},"blocked":{"type":"string"}},"required":["revision","kind","semester","rows","missing","duplicates","conflicts","reminderChanges","blocked"],"additionalProperties":false}
+      }
+    ],
+    "actions": [
+      {"id":"sync-almanac","title":"更新校历","description":"从原项目公开配置读取开学与放假调课安排，供下一次课表同步使用。","risk":"external","networkReadOnly":true,"inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"terms":{"type":"array","items":{"type":"object"}},"updated":{"type":"integer"}},"required":["terms","updated"],"additionalProperties":false}},
+      {"id":"save-course","title":"保存自定义课程","description":"新增单次或按周重复课程，也可修改指定课次。编辑同步课程自动锁定。","risk":"write","inputSchema":{"type":"object","properties":{"revision":{"type":"integer"},"name":{"type":"string","maxLength":64},"ref":{"type":"string","minLength":1,"maxLength":100},"title":{"type":"string","maxLength":160},"date":{"type":"string","format":"date"},"start":{"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"},"end":{"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"},"teacher":{"type":"string","maxLength":160},"place":{"type":"string","maxLength":160},"repeat":{"type":"integer","minimum":1,"maximum":30},"calendar":{"type":"boolean"}},"required":["revision","name","title","date","start","end"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false}},
+      {"id":"manage-course","title":"管理单次课程","description":"停课、恢复、锁定、解锁，或删除自定义课次。","risk":"destructive","inputSchema":{"type":"object","properties":{"revision":{"type":"integer"},"ref":{"type":"string","minLength":1,"maxLength":100},"op":{"enum":["cancel","restore","lock","unlock","delete"]}},"required":["revision","ref","op"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false}},
+      {"id":"auto-learning","title":"作业自动刷新","description":"手动同步后可开启每小时检查，更新列表和提醒。","risk":"write","inputSchema":{"type":"object","properties":{"revision":{"type":"integer"},"source":{"enum":["tron","cx"]},"enabled":{"type":"boolean"}},"required":["revision","source","enabled"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false}},
+      {"id":"homework","title":"查看作业详情","description":"只读题目、附件清单、提交状态和批改信息。","risk":"external","networkReadOnly":true,"inputSchema":{"type":"object","properties":{"course":{"type":"string","maxLength":100},"revision":{"type":"integer"},"id":{"type":"string","minLength":1,"maxLength":100}},"required":["revision","id"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"description":{"type":"string"},"questions":{"type":"array","items":{"type":"string"}},"status":{"type":"string"},"score":{"type":"string"},"feedback":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"available":{"type":"boolean"}},"required":["name","available"],"additionalProperties":false}}},"required":["description","questions","status","score","feedback","files"],"additionalProperties":false}},
+      {"id":"work-file","title":"下载作业附件","description":"返回指定作业附件的文件名和一次性下载标识。序号从零开始。","risk":"external","networkReadOnly":true,"inputSchema":{"type":"object","properties":{"course":{"type":"string","maxLength":100},"revision":{"type":"integer"},"id":{"type":"string","minLength":1,"maxLength":100},"index":{"type":"integer","minimum":0,"maximum":49}},"required":["revision","id","index"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"name":{"type":"string"},"token":{"type":"string"}},"required":["name","token"],"additionalProperties":false}},
+      {
+        "id": "sync-learning",
+        "title": "同步课程与作业",
+        "description": "核对本人教务身份后读取指定平台的课程、作业和超星通知，更新本地列表及截止提醒。",
+        "risk": "external",
+        "networkReadOnly": true,
+        "inputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"source":{"enum":["tron","cx"]}},"required":["revision","source"],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"notice":{"type":"string"}},"required":["revision"],"additionalProperties":false}
+      },
+      {
+        "id": "course-content",
+        "title": "查看课程内容",
+        "description": "按课程读取一网畅学活动与公告或超星章节目录。仅保存公告。",
+        "risk": "external",
+        "networkReadOnly": true,
+        "inputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"course":{"type":"string","minLength":1,"maxLength":100}},"required":["revision","course"],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"materials":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":100},"title":{"type":"string"},"kind":{"type":"string"},"files":{"type":"array","items":{"type":"string"}}},"required":["id","title","kind","files"],"additionalProperties":false}}},"required":["revision","materials"],"additionalProperties":false}
+      },
+      {
+        "id": "link-courses",
+        "title": "绑定或解绑课程",
+        "description": "将两个平台的课程合并查看或恢复独立显示，不改变来源记录。",
+        "risk": "write",
+        "inputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"tron":{"type":"string","minLength":1,"maxLength":100},"cx":{"type":"string","minLength":1,"maxLength":100},"link":{"type":"boolean"}},"required":["revision","tron","cx","link"],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false}
+      },
+      {
+        "id": "work-reminder",
+        "title": "设置作业提醒",
+        "description": "按截止时间提前提醒，0 取消提醒。",
+        "risk": "write",
+        "inputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"id":{"type":"string","minLength":1,"maxLength":100},"minutes":{"enum":[0,15,60,1440]}},"required":["revision","id","minutes"],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false}
+      },
+      {
+        "id": "send-homework",
+        "title": "发送到待办",
+        "description": "需在自动化中关联待办的新建命令。重复发送仅在指定 resend 时生效，可能产生重复待办。",
+        "risk": "write",
+        "inputSchema": {"type":"object","properties":{"revision":{"type":"integer"},"id":{"type":"string","minLength":1,"maxLength":100},"resend":{"type":"boolean"}},"required":["revision","id"],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false}
+      },
+      {
+        "id": "clear-learning",
+        "title": "清空课程门户",
+        "description": "清空本地的平台课程、作业、绑定和公告，取消相关提醒。",
+        "risk": "destructive",
+        "inputSchema": {"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"revision":{"type":"integer"}},"required":["revision"],"additionalProperties":false}
+      },
+      {
+        "id": "apply-import",
+        "title": "确认导入",
+        "description": "按预览的学期名称、日历、选择与 revision 合并本机安排，覆盖上批撤销点",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 524288
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 36
+              },
+              "maxItems": 400
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "text",
+            "name",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"written":{"type":"integer"},"revision":{"type":"integer","minimum":0}},"required":["written","revision"],"additionalProperties":false},
+        "risk": "write"
+      },
+      {
+        "id": "undo-import",
+        "title": "撤销最近导入",
+        "description": "恢复最近批次前的本地安排与关联提醒",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"written":{"type":"integer"}},"required":["written"],"additionalProperties":false},
+        "risk": "destructive"
+      },
+      {
+        "id": "select-term",
+        "title": "切换学期",
+        "description": "切换页面与全部磁贴使用的学期",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "term",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"active":{"type":"string","format":"uuid"}},"required":["active"],"additionalProperties":false},
+        "risk": "write"
+      },
+      {
+        "id": "clear-term",
+        "title": "清空学期",
+        "description": "删除该学期全部安排、未到期提醒和撤销点",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "term",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"written":{"type":"integer"}},"required":["written"],"additionalProperties":false},
+        "risk": "destructive"
+      },
+      {
+        "id": "set-reminder",
+        "title": "设置单次提醒",
+        "description": "修改本次安排的提醒并清除此学期撤销点",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440
+            }
+          },
+          "required": [
+            "ref",
+            "revision",
+            "minutes"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"minutes":{"type":"integer"}},"required":["minutes"],"additionalProperties":false},
+        "risk": "write"
+      },
+      {
+        "id": "cancel-reminder",
+        "title": "取消单次提醒",
+        "description": "修改本次安排的提醒并清除此学期撤销点",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ref",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"minutes":{"type":"integer"}},"required":["minutes"],"additionalProperties":false},
+        "risk": "write"
+      },
+      {
+        "id": "connect",
+        "title": "连接学校教务",
+        "description": "使用本机凭据进行一次统一身份认证并核对本人档案。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"connected":{"type":"boolean"},"revision":{"type":"integer"},"active":{"type":"string"},"terms":{"type":"array"},"course":{"type":["object","null"]},"exam":{"type":["object","null"]},"pending":{"type":["object","null"]},"notice":{"type":"string"}},"required":["connected","revision","active","terms","course","exam","pending"],"additionalProperties":false},
+        "risk": "external"
+      },
+      {
+        "id": "disconnect",
+        "title": "断开教务连接",
+        "description": "清除本地会话、预览和自动刷新设置。保留凭据与已导入记录。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"connected":{"type":"boolean"},"revision":{"type":"integer"},"active":{"type":"string"},"terms":{"type":"array"},"course":{"type":["object","null"]},"exam":{"type":["object","null"]},"pending":{"type":["object","null"]},"notice":{"type":"string"}},"required":["connected","revision","active","terms","course","exam","pending"],"additionalProperties":false},
+        "risk": "external"
+      },
+      {
+        "id": "query-academic",
+        "title": "查询学业",
+        "description": "校验本人身份后按需查询成绩、学分进度或排名。结果只返回给调用方，不保存到课表库。",
+        "networkReadOnly": true,
+        "risk": "external",
+        "inputSchema": {"type":"object","properties":{"section":{"enum":["grades","credits","ranks"]}},"required":["section"],"additionalProperties":false},
+        "outputSchema": {"type":"object","properties":{"time":{"type":"integer"},"notice":{"type":"string"},"grades":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"course":{"type":"string"},"term":{"type":"string"},"kind":{"type":"string"},"method":{"type":"string"},"score":{"type":"string"},"credit":{"type":["number","null"]},"point":{"type":["number","null"]},"percent":{"type":["number","null"]},"regular":{"type":"string"},"final":{"type":"string"},"regularRatio":{"type":"string"},"finalRatio":{"type":"string"}},"required":["title","course","term","kind","method","score","credit","point","percent","regular","final","regularRatio","finalRatio"],"additionalProperties":false}},"credits":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"earned":{"type":["number","null"]},"required":{"type":["number","null"]},"passed":{"type":["boolean","null"]}},"required":["name","earned","required","passed"],"additionalProperties":false}},"ranks":{"type":"array","items":{"type":"object","properties":{"term":{"type":"string"},"time":{"type":"string"},"temporary":{"type":"boolean"},"score":{"type":"string"},"point":{"type":"string"},"major":{"type":["number","null"]},"classSize":{"type":["number","null"]},"college":{"type":["number","null"]},"points":{"type":"array","items":{"type":["number","null"]}},"scores":{"type":"array","items":{"type":["number","null"]}}},"required":["term","time","temporary","score","point","major","classSize","college","points","scores"],"additionalProperties":false}}},"required":["time","grades","credits","ranks"],"additionalProperties":false}
+      },
+      {
+        "id": "sync-term",
+        "networkReadOnly": true,
+        "title": "获取教务预览",
+        "description": "只读取选定学期课表或考试，核对本人档案，临时保存规范化的待确认记录。课表必须提供首周周一。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "course",
+                "exam"
+              ]
+            },
+            "year": {
+              "type": "integer",
+              "minimum": 2000,
+              "maximum": 2150
+            },
+            "term": {
+              "enum": [
+                1,
+                2
+              ]
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "moves": {"type":"array","maxItems":30,"items":{"type":"object","properties":{"from":{"type":"string","format":"date"},"to":{"type":"string","format":"date"}},"required":["from","to"],"additionalProperties":false}},
+            "autoCalendar": {"type":"boolean"},
+            "monday": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "required": [
+            "kind",
+            "year",
+            "term",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"connected":{"type":"boolean"},"revision":{"type":"integer"},"active":{"type":"string"},"terms":{"type":"array"},"course":{"type":["object","null"]},"exam":{"type":["object","null"]},"pending":{"type":["object","null"]},"notice":{"type":"string"}},"required":["connected","revision","active","terms","course","exam","pending"],"additionalProperties":false},
+        "risk": "external"
+      },
+      {
+        "id": "apply-sync",
+        "title": "确认教务变化",
+        "description": "写入已核对的预览，更新关联提醒和撤销记录，关闭该模块的自动刷新。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "choices": {
+              "type": "array",
+              "maxItems": 400,
+              "items": {
+                "type": "string",
+                "maxLength": 36
+              }
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"written":{"type":"integer"},"revision":{"type":"integer"}},"required":["written","revision"],"additionalProperties":false},
+        "risk": "write"
+      },
+      {
+        "id": "dismiss-sync",
+        "title": "放弃预览",
+        "description": "丢弃本次预览，不改已保存的安排。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"connected":{"type":"boolean"},"revision":{"type":"integer"},"active":{"type":"string"},"terms":{"type":"array"},"course":{"type":["object","null"]},"exam":{"type":["object","null"]},"pending":{"type":["object","null"]},"notice":{"type":"string"}},"required":["connected","revision","active","terms","course","exam","pending"],"additionalProperties":false},
+        "risk": "write"
+      },
+      {
+        "id": "auto-sync",
+        "title": "更改自动刷新",
+        "description": "启用后每小时使用现有会话查询本人档案和指定模块，并保存无歧义的变化。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "course",
+                "exam"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "confirmedAt": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "enabled",
+            "confirmedAt"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {"type":"object","properties":{"connected":{"type":"boolean"},"revision":{"type":"integer"},"active":{"type":"string"},"terms":{"type":"array"},"course":{"type":["object","null"]},"exam":{"type":["object","null"]},"pending":{"type":["object","null"]},"notice":{"type":"string"}},"required":["connected","revision","active","terms","course","exam","pending"],"additionalProperties":false},
+        "risk": "external"
+      }
+    ],
+    "jobs": [
+      {"id":"refresh-tron","title":"一网畅学作业自动刷新","network":true,"intervalSeconds":3600},
+      {"id":"refresh-cx","title":"超星作业自动刷新","network":true,"intervalSeconds":3600},
+      {"id":"refresh-calendar","title":"自动更新校历","network":true,"intervalSeconds":86400},
+      {
+        "id": "refresh-course",
+        "title": "自动刷新课表（默认关闭）",
+        "intervalSeconds": 3600,
+        "network": true
+      },
+      {
+        "id": "refresh-exam",
+        "title": "自动刷新考试（默认关闭）",
+        "intervalSeconds": 3600,
+        "network": true
+      }
+    ]
+  },
+  "network": {
+    "purpose": "通过学校办事大厅和统一身份认证核对本人身份，按需读取课表、考试、成绩、培养方案学分、排名及一网畅学与超星的课程、作业和公告，查看作业反馈、下载附件并读取原项目校历。",
+    "origins": [
+      "https://jwgl.usst.edu.cn",
+      "https://ehall.usst.edu.cn",
+      "https://ids6.usst.edu.cn",
+      "https://1906.usst.edu.cn",
+      "https://1906.usst.edu.cn:8600",
+      "https://tyrzfw.chaoxing.com",
+      "https://i.chaoxing.com",
+      "https://passport2.chaoxing.com",
+      "https://mooc1-api.chaoxing.com",
+      "https://notice.chaoxing.com",
+      "https://mooc2-ans.chaoxing.com",
+      "https://mooc1.chaoxing.com",
+      "https://contestyd.chaoxing.com",
+      "https://raw.githubusercontent.com"
+    ],
+    "secrets": [
+      {
+        "id": "username",
+        "title": "学号",
+        "sessions": ["jwgl"],
+        "origin": "https://ids6.usst.edu.cn"
+      },
+      {
+        "id": "password",
+        "title": "统一身份认证密码",
+        "sessions": ["jwgl"],
+        "origin": "https://ids6.usst.edu.cn"
+      }
+    ]
+  }
+}

@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>上理教务 · Senter 交互原型</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --ink:light-dark(#18212b,#f2f5f8);
+  --muted:light-dark(#586879,#a9b7c5);
+  --line:light-dark(#e1e6eb,#353d46);
+  --surface:light-dark(#fff,#1e2329);
+  --background:light-dark(#f6f8fa,#15191e);
+  --hover:light-dark(#eaf0f5,#303841);
+  --accent:light-dark(#1167d8,#85baff);
+  --success:light-dark(#146546,#85deb6);
+  --notice:light-dark(#774805,#ffd495);
+  --tint:color-mix(in srgb,var(--accent) 8%,var(--surface));
+  --curve:cubic-bezier(.2,0,0,1);
+  font:400 100% 'Segoe UI Variable Text','Segoe UI','Noto Sans SC','PingFang SC','Microsoft YaHei UI',sans-serif;
+  color:var(--ink);background:var(--surface);font-variant-numeric:tabular-nums;
+}
+*{box-sizing:border-box}
+body{margin:0;font-size:.875rem;line-height:1.55}
+main,header>div{max-width:76rem;margin:auto;padding:0 16px}
+header{border-bottom:1px solid var(--line)}
+header>div{min-height:48px}
+.flex,nav,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.flex{justify-content:space-between;gap:12px}
+h1,h2,h3,p{margin:0}
+h1{font-size:1.25rem;letter-spacing:-.025em}
+h2{font-size:1.125rem}
+h3{font-size:1rem}
+b,strong,h1,h2,h3{font-weight:600}
+small,.meta{font-size:.8125rem;color:var(--muted)}
+button{
+  cursor:pointer;font:inherit;color:inherit;background:transparent;border:1px solid transparent;
+  border-radius:6px;min-height:32px;padding:4px 12px;overflow-wrap:anywhere;
+  transition:background-color 140ms var(--curve),color 140ms var(--curve),transform 420ms linear(0,.26,.67,.93,1.028,1.007,1);
+}
+button:hover{background-color:var(--hover)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[aria-pressed=true]{background-color:var(--tint);color:var(--accent);font-weight:600}
+button[aria-pressed=true]:hover{background-color:var(--hover)}
+button.primary{background:#1167d8;color:white;font-weight:600}
+button.primary:hover{background:color-mix(in srgb,#1167d8 88%,black)}
+button.outline{border-color:var(--line)}
+button:active,button.down{transform:scale(.96);transition-duration:80ms;filter:brightness(.88)}
+nav{padding:16px 0}
+button:disabled{cursor:default;color:var(--muted);background:var(--background)}
+#earlier{color:var(--accent);margin-top:8px}
+#summary{align-items:start;border-left:4px solid var(--accent);padding-left:16px;margin:8px 0 24px}
+#summary h2{margin:4px 0}
+#summary b{color:var(--accent)}
+#summary button{align-self:center}
+#toolbar{padding:12px 0;border-top:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:5rem repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.grid>div{background:var(--surface);padding:4px;display:grid}
+.grid .day,.grid .time{text-align:center;align-content:center;background:var(--background);padding:8px 4px}
+.grid .time{min-height:5.5rem}
+.grid .today{background:var(--tint);color:var(--accent)}
+.time small{display:block}
+.course{--mark:var(--accent);background:color-mix(in srgb,var(--mark) 8%,var(--surface));
+  border:0;border-left:4px solid var(--mark);text-align:left;padding:8px;min-width:0;border-radius:4px}
+.course strong,.course span{display:block}
+.course span{font-size:.8125rem;margin-top:4px}
+.course.lab{--mark:var(--success)}
+.course.exam{--mark:var(--notice);background:color-mix(in srgb,#ca821c 13%,var(--surface))}
+.course:hover,.tile:hover{background-color:var(--hover)}
+.course.current{background:#1167d8;color:white;border-color:#1167d8}
+.course.current:hover{background:color-mix(in srgb,#1167d8 88%,black)}
+.group{padding:16px 0 8px;color:var(--muted);font-size:.875rem}
+.group:first-child{padding-top:8px}
+.row{border-radius:0;display:grid;align-items:center;width:100%;text-align:left;padding:12px 8px;
+  grid-template-columns:8rem 1fr auto;gap:8px;border:0;border-top:1px solid var(--line)}
+.row em{font-style:normal;color:var(--accent);margin-right:6px}
+.row span:last-child{text-align:right}
+footer{margin:16px 0 32px}
+dialog{background:var(--surface);color:var(--ink);padding:20px;border:1px solid var(--line);border-radius:12px;width:min(calc(100% - 32px),460px)}
+dialog::backdrop{background:#0b1a2b66}
+dialog[open],#content>section{animation:appear 200ms var(--curve)}
+@keyframes appear{from{opacity:0;transform:translateY(4px)}}
+dialog .actions{justify-content:flex-end;margin-top:20px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:12px 24px;margin:20px 0}
+dt{color:var(--muted)}dd{margin:0}
+.preview{max-width:48rem;margin:16px auto 0}
+.preview p{margin:8px 0 16px}
+.preview article{border-block:1px solid var(--line);padding:16px 0;margin-bottom:20px}
+.preview article p{margin-bottom:0}
+.preview .actions{justify-content:flex-end}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:12px;padding:16px;
+  background:var(--background);border-radius:8px;align-items:start}
+.tile{display:grid;text-align:left;gap:8px;border:1px solid var(--line);background:var(--surface);padding:16px;border-radius:8px}
+.tile b{font-size:1rem}
+.tile strong{color:var(--accent)}
+.tile span{padding-block:8px;border-top:1px solid var(--line)}
+.tile span small{display:block}
+@media(max-width:56.24rem){
+  .grid{display:none}
+  .row{grid-template-columns:7rem 1fr}
+  .row span:last-child{grid-column:2;text-align:left}
+}
+@media(max-width:34rem){
+  nav button,#toolbar button{padding-inline:8px}
+  #summary{margin:4px 0 20px;padding-left:12px}
+  #toolbar{gap:8px}
+  .row{grid-template-columns:1fr;gap:4px}
+  .row span:last-child{grid-column:1}
+  header>div{padding-block:8px}
+  dialog{padding:16px}
+}
+@media(pointer:coarse){button{min-height:44px}}
+@media(prefers-reduced-motion:reduce){
+  *,button:active,button.down,dialog[open],#content>section{animation:none;transform:none;transition:none}
+}
+</style>
+<header><div class="flex"><h1>上理教务</h1><small>交互原型 · 虚构数据</small></div></header>
+<main>
+  <nav aria-label="预览页面">
+    <button data-page="week">课表</button><button data-page="exam">考试</button>
+    <button data-page="import">导入预览</button><button data-page="tiles">磁贴预览</button>
+  </nav>
+  <div id="summary" class="flex"></div>
+  <div id="toolbar" class="flex">
+    <h3 id="weekLabel" aria-live="polite"></h3>
+    <div class="actions">
+      <button class="outline" data-shift="-1">上周</button>
+      <button class="outline" data-shift="0">本周</button>
+      <button class="outline" data-shift="1">下周</button>
+      <button id="mode" class="outline">日程列表</button>
+    </div>
+  </div>
+  <div id="content"></div>
+  <footer class="meta flex"><span id="status" role="status"></span><span>演示时间 2026 年 11 月 18 日 09:30</span></footer>
+</main>
+<dialog aria-labelledby="subject"><h2 id="subject"></h2><div id="info"></div>
+  <div class="actions"><button class="outline" id="close">关闭</button><button class="primary" id="remind"></button></div>
+</dialog>
+<script>
+// All records are fictional. State lasts only until this page is reloaded.
+const $ = selector => document.querySelector(selector)
+const narrow = matchMedia('(max-width:56.24rem)')
+const days = ['一','二','三','四','五','六','日']
+const slots = [
+  ['1–2','08:00','09:25'], ['3–5','09:45','11:55'], ['6–7','13:00','14:25'],
+  ['8–10','14:45','16:55'], ['11–13','18:00','20:10']
+]
+const classes = [
+  [0,0,'高等数学','第一教学楼 203'], [0,2,'大学英语','外语楼 301'],
+  [1,1,'工程制图','综合楼 402'], [1,3,'大学物理实验','实验楼 102','lab'],
+  [2,0,'线性代数','第一教学楼 203'], [2,1,'数据结构','第二教学楼 302'],
+  [2,3,'程序设计实验','计算中心 206','lab'], [3,0,'高等数学','第一教学楼 203'],
+  [3,2,'体育','南校区操场','lab'], [3,4,'艺术鉴赏','综合楼 305'],
+  [4,1,'大学物理','第一教学楼 105'], [4,2,'大学英语','外语楼 301']
+]
+const exams = [
+  [11,5,0,'线性代数','综合楼 201','08:00','09:20','18'],
+  [12,4,3,'大学物理','第一教学楼 105','15:00','16:30','06']
+]
+const reminders = new Set()
+let page = 'week', week = 11, list = false, changed = false, earlier = false, selected
+const date = (w,d) => {
+  const t = new Date(Date.UTC(2026,10,16 + (w-11)*7 + d))
+  return (t.getUTCMonth()+1)+' 月 '+t.getUTCDate()+' 日'
+}
+function events(w) {
+  const rows = classes.map(([d,s,title,place,type=''],i) => ({
+    w,d,s,title,place,type,id:w*100+i, start:slots[s][1],end:slots[s][2]
+  }))
+  if (changed && w===11) rows[5].place='综合楼 508'
+  for (const [ew,d,s,title,place,start,end,seat] of exams) {
+    if (ew===w) rows.push({w,d,s,title,place,type:'exam',start,end,seat,id:w*100+90})
+  }
+  return rows.sort((a,b)=>a.d-b.d || a.s-b.s)
+}
+const period = e => e.start+'–'+e.end
+const next = () => events(11).find(e=>e.id===1105)
+const label = e => e.type==='exam' ? '考试 · ' : e.id===1105 ? '下一节 · ' : ''
+const row = e => `<button class="row" data-ui-align="start" data-id="${e.id}">
+  <span>${period(e)}</span><strong><em>${label(e)}</em>${e.title}</strong>
+  <span class="meta">${e.place}${reminders.has(e.id)?' · 已设提醒':''}</span></button>`
+function agenda(rows) {
+  return rows.map((e,i) => {
+    const prev=rows[i-1]
+    const heading = prev && prev.w===e.w && prev.d===e.d ? '' :
+      `<h3 class="group">${date(e.w,e.d)}　周${days[e.d]}${e.w===11&&e.d===2?' · 今天':''}</h3>`
+    return heading+row(e)
+  }).join('')
+}
+function grid(rows) {
+  let html='<div class="grid"><div class="day meta">节次</div>'
+  days.forEach((day,d)=>{
+    const isToday=week===11&&d===2
+    html+=`<div class="day ${isToday?'today':''}"><b>${isToday?'今天 · ':''}周${day}</b><small>${date(week,d)}</small></div>`
+  })
+  slots.forEach(([name,start,end],s)=>{
+    html+=`<div class="time"><b>${name}</b><small>${start}</small><small>${end}</small></div>`
+    days.forEach((day,d)=>{
+      const e=rows.find(item=>item.d===d&&item.s===s)
+      html+='<div>'
+      if(e) html+=`<button class="course ${e.type} ${e.id===1105?'current':''}" data-ui-align="start" data-id="${e.id}"
+        aria-label="周${day} ${period(e)} ${label(e)}${e.title} ${e.place}">
+        <strong>${e.type==='exam'?'考试 · ':''}${e.title}</strong><span>${e.place}</span>
+        ${e.type==='exam'?'<span>'+period(e)+'</span>':''}</button>`
+      html+='</div>'
+    })
+  })
+  return html+'</div>'
+}
+function render() {
+  for (const button of document.querySelectorAll('[data-page]')) button.setAttribute('aria-pressed',button.dataset.page===page)
+  const lesson=next()
+  const rows=events(week)
+  const upcoming=exams.flatMap(([w])=>events(w).filter(e=>e.type==='exam'))
+  $('#summary').style.display=page==='week'?'flex':'none'
+  $('#toolbar').style.display=page==='week'?'flex':'none'
+  $('#summary').innerHTML=`<div><b>下一节 · 15 分钟后</b><h2>${lesson.title}　${lesson.place}</h2>
+    <p class="meta">今天 ${period(lesson)}　·　第 3–5 节${reminders.has(lesson.id)?'　·　已设提醒':''}</p></div>
+    <button class="outline" data-id="${lesson.id}">课程详情</button>`
+  $('#weekLabel').textContent='第 '+week+' 周　'+date(week,0)+' — '+date(week,6)
+  $('#mode').hidden=narrow.matches
+  $('[data-shift="-1"]').disabled=week===1
+  $('[data-shift="1"]').disabled=week===20
+  $('#mode').textContent=list?'周课表':'日程列表'
+  $('#status').textContent='2026–2027 学年 第 1 学期 · '+(changed?'已应用示例变更':'本地日历')
+  let html
+  if(page==='week') {
+    if(narrow.matches && week===11){
+      html=`<button class="outline" id="earlier" aria-expanded="${earlier}">${earlier?'收起':'查看'}周一和周二</button>`
+        +agenda(earlier?rows:rows.filter(e=>e.d>=2))
+    } else html=narrow.matches||list?agenda(rows):grid(rows)
+  } else if(page==='exam') {
+    html='<h2>近期考试</h2>'+agenda(upcoming)
+  } else if(page==='import') {
+    html=`<div class="preview"><h2>${changed?'已更新 1 节课':'核对课表变更'}</h2>
+      <p class="meta">示例文件　usst_schedule_2026.ics · 第 11 周 · 12 条课程记录</p>
+      <article><h3>数据结构</h3><p>11 月 18 日　周三　09:45–11:55</p>
+      <p>第二教学楼 302　→　<strong>综合楼 508</strong></p></article>
+      <p>${changed?'周课表和磁贴已同步更新。撤销会恢复原教室。':'仅变更教室，其余 11 条记录相同。保留其他周次和所有考试。'}</p>
+      <div class="actions"><button class="outline" data-go="week">${changed?'查看课表':'取消'}</button>
+      <button class="primary" id="apply">${changed?'撤销变更':'应用变更'}</button></div></div>`
+  } else {
+    const exam=upcoming[0]
+    html=`<div class="tiles">
+      <button class="tile" data-id="${lesson.id}"><strong>下一节 · 15 分钟后</strong><b>09:45　数据结构</b>${lesson.place}</button>
+      <button class="tile" data-go="week"><strong>今日安排　周三</strong>
+        ${events(11).filter(e=>e.d===2).map(e=>`<span>${e.start}　${e.title}<small>${e.place}</small></span>`).join('')}</button>
+      <button class="tile" data-go="exam"><strong>近期考试 · 2 场</strong><b>${exam.title}</b>
+        ${date(exam.w,exam.d)}　${period(exam)}<small>${exam.place}</small></button></div>`
+  }
+  $('#content').innerHTML='<section>'+html+'</section>'
+}
+function showDetail(id) {
+  selected=events(Math.floor(id/100)).find(e=>e.id===id)
+  const e=selected
+  $('#subject').textContent=(e.seat?'考试 · ':'')+e.title
+  $('#info').innerHTML=`<dl><dt>日期</dt><dd>${date(e.w,e.d)}　周${days[e.d]}</dd>
+    <dt>时间</dt><dd>${period(e)}</dd><dt>地点</dt><dd>${e.place}</dd>
+    ${e.seat?'<dt>座位号</dt><dd>'+e.seat+'</dd>':'<dt>节次</dt><dd>第 '+slots[e.s][0]+' 节</dd>'}
+    <dt>来源</dt><dd>原客户端导出的日历</dd></dl><p class="meta">仅演示提醒状态，不会发送通知。</p>`
+  $('#remind').textContent=reminders.has(id)?'取消提醒':'提前 '+(e.seat?30:15)+' 分钟提醒'
+  $('dialog').showModal()
+}
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest('button')
+  if(!b) return
+  const {page:tab,go,id,shift}=b.dataset
+  if(id) return showDetail(+id)
+  if(b.id==='close') return $('dialog').close()
+  if(b.id==='remind'){
+    const id=selected.id
+    if(reminders.has(id)) reminders.delete(id)
+    else reminders.add(id)
+    $('dialog').close()
+    const trigger=document.activeElement
+    const inSummary=$('#summary').contains(trigger)
+    render()
+    $(`${inSummary?'#summary':'#content'} [data-id="${id}"]`)?.focus()
+    return
+  }
+  if(tab||go) page=tab||go
+  if(go==='week') week=11
+  if(shift!==undefined) week=+shift?week+Number(shift):11
+  if(b.id==='mode') list=!list
+  if(b.id==='earlier') earlier=!earlier
+  if(b.id==='apply'){changed=!changed;page='week';week=11}
+  render()
+  if(b.id==='earlier') $('#earlier').focus()
+  if(b.id==='apply'||go) $(`[data-page="${page}"]`).focus()
+})
+function press(ev){
+  const b=ev.target.closest('button')
+  if(!b) return
+  b.classList.add('down')
+  setTimeout(()=>b.classList.remove('down'),90)
+}
+document.addEventListener('pointerdown',press)
+document.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' ') press(ev)})
+narrow.addEventListener('change',render)
+render()
+</script>
+</html>

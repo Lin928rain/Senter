@@ -1,0 +1,13 @@
+{
+  "name": "@local/campus.usst",
+  "private": true,
+  "version": "0.5.1",
+  "type": "module",
+  "devDependencies": {
+    "@pc/plugin-sdk": "workspace:*"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "htmlparser2": "10.0.0"
+  }
+}

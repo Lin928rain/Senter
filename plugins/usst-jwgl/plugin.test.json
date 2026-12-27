@@ -1,0 +1,61 @@
+{
+  "widths": [
+    180,
+    240,
+    320,
+    390,
+    768,
+    899,
+    900,
+    1024
+  ],
+  "steps": [
+    {
+      "read": "sources",
+      "expect": {
+        "active": "",
+        "terms": [],
+        "revision": 0,
+        "undo": null
+      }
+    },
+    {
+      "read": "preview-import",
+      "input": {
+        "text": "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:course_1_w11_d3_n3@usst.jwgl\nDTSTART;TZID=Asia/Shanghai:20261118T094500\nDTEND;TZID=Asia/Shanghai:20261118T115500\nSUMMARY:数据结构\nLOCATION:第二教学楼 302\nDESCRIPTION:教师: 张老师\\n节次: 第3-5节\\n周次: 第11周\\n学期: 2026-2027-1\nEND:VEVENT\nEND:VCALENDAR",
+        "name": "2026-2027-1"
+      }
+    },
+    {
+      "call": "apply-import",
+      "input": {
+        "text": "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:course_1_w11_d3_n3@usst.jwgl\nDTSTART;TZID=Asia/Shanghai:20261118T094500\nDTEND;TZID=Asia/Shanghai:20261118T115500\nSUMMARY:数据结构\nLOCATION:第二教学楼 302\nDESCRIPTION:教师: 张老师\\n节次: 第3-5节\\n周次: 第11周\\n学期: 2026-2027-1\nEND:VEVENT\nEND:VCALENDAR",
+        "name": "2026-2027-1",
+        "revision": 0
+      },
+      "expect": {
+        "written": 1,
+        "revision": 1
+      }
+    },
+    {
+      "call": "apply-import",
+      "input": {
+        "text": "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:course_1_w11_d3_n3@usst.jwgl\nDTSTART;TZID=Asia/Shanghai:20261118T094500\nDTEND;TZID=Asia/Shanghai:20261118T115500\nSUMMARY:数据结构\nLOCATION:第二教学楼 302\nDESCRIPTION:教师: 张老师\\n节次: 第3-5节\\n周次: 第11周\\n学期: 2026-2027-1\nEND:VEVENT\nEND:VCALENDAR",
+        "name": "2026-2027-1",
+        "revision": 1
+      },
+      "expect": {
+        "written": 0,
+        "revision": 1
+      }
+    },
+    {
+      "read": "agenda"
+    },
+    {
+      "read": "learning",
+      "expect": {"revision":0,"courses":[],"tasks":[],"notices":[],"links":[],"updated":{"tron":0,"cx":0},"connected":false}
+    }
+  ]
+}
