@@ -42,7 +42,6 @@ function fields(value:unknown) {
   return Object.entries(value)
 }
 
-const maxBytes=2*1024*1024
 // Let Node resolve the original host through the system network, including TUN / Fake-IP.
 function connect(u:URL,method:string,headers:Record<string,string>,body:string|undefined,signal:AbortSignal) {
   return new Promise<http.IncomingMessage>((resolve,reject)=>{
@@ -59,21 +58,9 @@ function connect(u:URL,method:string,headers:Record<string,string>,body:string|u
   })
 }
 
-async function send(...args:Parameters<typeof connect>) {
-  const res=await connect(...args)
-  const chunks:Buffer[]=[]
-  let size=0
-  for await (const chunk of res) {
-    size+=chunk.length
-    requireValue(size<=maxBytes,'NETWORK_SIZE')
-    chunks.push(chunk)
-  }
-  return {status:res.statusCode!,headers:res.headers,bytes:Buffer.concat(chunks)}
-}
-
 const sessionId=/^[a-zA-Z0-9_-]{1,48}$/
 const forbidden=/^(?:host|cookie2?|connection|keep-alive|content-length|transfer-encoding|upgrade|te|trailer|expect|accept-encoding|proxy-.*|sec-.*|x-pc-.*)$/i
-// Pass through application headers. Keep cookie management and hop-by-hop fields in the host.
+// Pass through application headers. Cookie lines have a separate, opt-in response field.
 function responseHeaders(raw:http.IncomingHttpHeaders) {
   const skip=new Set(['set-cookie','set-cookie2','connection','keep-alive','proxy-connection','proxy-authenticate',
     'proxy-authorization','te','trailer','transfer-encoding','upgrade',
@@ -91,6 +78,27 @@ export class NetworkBroker {
   private recent:number[]=[]
   private active=0
   private channels=new Map<string,{owner:AbortSignal;channel:Channel;reading:boolean;close:()=>void}>()
+  // The browser takes over the paused response. Neither QuickJS nor a JSON result carries file bytes.
+  private downloads=new Map<string,{response:http.IncomingMessage;claimed:boolean;timer:NodeJS.Timeout}>()
+  private offerDownload(response:http.IncomingMessage) {
+    const token=randomUUID()
+    const timer=setTimeout(()=>response.destroy(),60_000).unref()
+    this.downloads.set(token,{response,claimed:false,timer})
+    response.once('close',()=>{clearTimeout(timer);this.downloads.delete(token)})
+    return token
+  }
+  takeDownload(token:string) {
+    const item=this.downloads.get(token)
+    ensure(item && !item.claimed && !item.response.destroyed,'下载已失效，请重新获取',410,'DOWNLOAD_GONE')
+    item.claimed=true
+    clearTimeout(item.timer)
+    item.response.setTimeout(60_000,()=>item.response.destroy())
+    return item.response
+  }
+  cancelDownloads() {
+    for(const {response} of this.downloads.values())response.destroy()
+    this.downloads.clear()
+  }
   log:NetworkLog[]=[]
   constructor(info:PluginInfo,vault:Vault) {
     this.info=info
@@ -128,7 +136,7 @@ export class NetworkBroker {
         } catch(e) {close();throw e}
         finally {clearTimeout(timer);entry.reading=false}
       }
-      requireValue(this.active+this.channels.size<4,'NETWORK_LIMIT')
+      requireValue(this.active+this.channels.size+this.downloads.size<4,'NETWORK_LIMIT')
       this.active++
       counted=true
       if (typeof input?.clearSession==='string') {
@@ -145,7 +153,7 @@ export class NetworkBroker {
       const kind=input.open
       if (kind!==undefined) {
         requireValue(this.info.manifest.network?.realtime && ['stream','socket','events'].includes(kind),'NETWORK_DENIED')
-        requireValue(input.request.session===undefined && input.request.redirect===undefined && input.request.encoding===undefined)
+        requireValue(input.request.cookies===undefined && input.request.session===undefined && input.request.redirect===undefined && input.request.encoding===undefined)
       }
       const controller=new AbortController()
       const timer=setTimeout(()=>controller.abort(),timeout).unref()
@@ -186,8 +194,12 @@ export class NetworkBroker {
     const mode=input.redirect ?? 'follow'
     const encoding=input.encoding ?? 'utf-8'
     requireValue(['GET','HEAD','POST','PUT','PATCH','DELETE'].includes(method) &&
-      ['follow','error','manual'].includes(mode) && ['utf-8','gbk','gb18030','base64'].includes(encoding))
+      ['follow','error','manual'].includes(mode) && ['utf-8','gbk','gb18030','base64','download'].includes(encoding))
     const session=input.session
+    const cookies=input.cookies??'origin'
+    requireValue(['origin','session','manual'].includes(cookies))
+    if(cookies==='manual')requireValue(session===undefined)
+    if(cookies==='session')requireValue(session!==undefined)
     if (session!==undefined) requireValue(typeof session==='string' && sessionId.test(session))
     for (const [key,v] of fields(input.query)) {
       requireValue(typeof v==='string')
@@ -209,7 +221,7 @@ export class NetworkBroker {
     const pairs=fields(input.headers)
     requireValue(pairs.length<=64)
     for (const [key,v] of pairs) {
-      requireValue(/^[a-zA-Z0-9-]{1,64}$/.test(key) && !forbidden.test(key))
+      requireValue(/^[a-zA-Z0-9-]{1,64}$/.test(key) && (!forbidden.test(key) || (cookies==='manual' && key.toLowerCase()==='cookie')))
       headers[key.toLowerCase()]=inject(v)
     }
     let body=input.body
@@ -238,7 +250,7 @@ export class NetworkBroker {
       const entry:NetworkLog={origin,method,time:new Date(now).toISOString()}
       this.log.unshift(entry)
       this.log.length=Math.min(this.log.length,50)
-      const key=session+' '+origin
+      const key=session+' '+(cookies==='session'?'*':origin)
       const jar=()=> {
         const stored=this.vault.load(m.id).jars[key]
         return stored?CookieJar.deserializeSync(stored):new CookieJar()
@@ -264,36 +276,60 @@ export class NetworkBroker {
           return channel
         } catch(e) {entry.error='连接失败';throw e}
       }
-      const response=await send(u,method,outbound,body,signal).catch(e=>{
+      const download=encoding==='download'
+      // Until headers arrive the plugin's cancellation and timeout still apply.
+      const transfer=download?new AbortController():undefined
+      const cancel=()=>transfer?.abort()
+      if(transfer)signal.addEventListener('abort',cancel,{once:true})
+      const response=await connect(u,method,outbound,body,transfer?.signal??signal).catch(e=>{
         entry.error=signal.aborted?'已中断':'请求失败'
         throw e
-      })
-      signal.throwIfAborted()
-      const {status,headers:received,bytes}=response
-      entry.status=status
-      if (session && received['set-cookie']?.length) {
-        const cookies=jar()
-        for (const line of received['set-cookie']) cookies.setCookieSync(line,u.href,{ignoreError:true})
-        const state=this.vault.load(m.id)
-        state.jars[key]=JSON.stringify(cookies.serializeSync())
-        this.vault.save(m.id,state)
-      }
-      if (redirects.includes(status) && received.location && mode!=='manual') {
-        requireValue(mode==='follow','NETWORK_REDIRECT')
-        const next:URL=new URL(received.location,u)
-        if (status===303 && method!=='HEAD' || (status===301 || status===302) && method==='POST') {
-          method='GET'
-          body=undefined
-          delete headers['content-type']
+      }).finally(()=>signal.removeEventListener('abort',cancel))
+      const received=response.headers,status=response.statusCode!
+      let handedOff=false
+      try {
+        signal.throwIfAborted()
+        entry.status=status
+        if (session && received['set-cookie']?.length) {
+          const cookies=jar()
+          for (const line of received['set-cookie']) cookies.setCookieSync(line,u.href,{ignoreError:true})
+          const state=this.vault.load(m.id)
+          state.jars[key]=JSON.stringify(cookies.serializeSync())
+          this.vault.save(m.id,state)
         }
-        if (origin!==next.origin) {
-          requireValue((method==='GET'||method==='HEAD') && next.protocol==='https:','NETWORK_DENIED')
-          headers=Object.create(null)
+        if (redirects.includes(status) && received.location && mode!=='manual') {
+          requireValue(mode==='follow','NETWORK_REDIRECT')
+          const next:URL=new URL(received.location,u)
+          if (status===303 && method!=='HEAD' || (status===301 || status===302) && method==='POST') {
+            method='GET'
+            body=undefined
+            delete headers['content-type']
+          }
+          if (origin!==next.origin) {
+            requireValue((method==='GET'||method==='HEAD') && next.protocol==='https:','NETWORK_DENIED')
+            headers=Object.create(null)
+          }
+          u=next
+          continue
         }
-        u=next
-        continue
+        let result:string
+        if(encoding==='download'){
+          result=status>=200 && status<300?this.offerDownload(response):''
+          handedOff=!!result
+        }else{
+          const chunks:Buffer[]=[]
+          for await(const chunk of response)chunks.push(chunk)
+          const bytes=Buffer.concat(chunks)
+          result=encoding==='base64'?bytes.toString('base64'):new TextDecoder(encoding).decode(bytes)
+        }
+        return {status,headers:responseHeaders(received),
+          ...cookies==='manual'?{setCookies:received['set-cookie']??[]}:{},body:result}
+      } catch(e) {
+        entry.error=signal.aborted?'已中断':'请求失败'
+        throw e
+      } finally {
+        if(!handedOff)response.destroy()
       }
-      return {status,headers:responseHeaders(received),body:encoding==='base64'?bytes.toString('base64'):new TextDecoder(encoding).decode(bytes)}
     }
   }
 }

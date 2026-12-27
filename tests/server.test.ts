@@ -672,16 +672,17 @@ test('批量保存凭证只提交一次，无效字段不引起部分保存，�
   assert.deepEqual((await api('GET',path+'/network')).configured.sort(),['token','user'])
 })
 
-test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复独立会话，撤销中止在途请求',async t=>{
+test('授权联网经过 QuickJS，读取超过 2 MiB 的响应，重启恢复独立会话，撤销中止在途请求',async t=>{
   if (process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
   let started!:()=>void
   const slow=new Promise<void>(r=>{started=r})
   const server=createServer((req,res)=>{
     if (req.url==='/wait') {started();return}
     if (req.url==='/timeout') return
-    if (req.url==='/large') return res.end(Buffer.alloc(2100000))
+    if (req.url==='/large') return res.end(Buffer.alloc(2100000,65))
     if (req.url==='/deny') return res.writeHead(302,{location:'http://localhost/other'}).end()
     if (req.url==='/login') return res.writeHead(302,{'set-cookie':'id=sample-cookie-123; HttpOnly; Path=/',location:'/check'}).end()
+    if(req.url==='/manual')return res.writeHead(200,{'set-cookie':['a=1; Path=/','b=2; Expires=Wed, 21 Oct 2037 07:28:00 GMT']}).end(req.headers.cookie??'')
     if (req.url==='/echo?q=ok') {
       let raw=''
       req.on('data',chunk=>raw+=chunk)
@@ -730,9 +731,23 @@ test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复
   assert.equal((await api('GET',path+'/network')).sessions,1)
   await call('/',{clear:'main'})
   assert.equal((await call('/check',{session:'main'})).result.body,'guest')
-  for (const [url,args] of [['/deny',{}],['/large',{}],['/timeout',{timeoutMs:120}],['/',{headers:{cookie:'bad'}}],['/',{headers:{authorization:{secret:'token'}}}]] as const)
+  assert.equal((await call('/large')).result.body.length,2100000)
+  for (const [url,args] of [['/deny',{}],['/timeout',{timeoutMs:120}],['/',{headers:{cookie:'bad'}}],['/',{headers:{authorization:{secret:'token'}}}]] as const)
     await call(url,args,422)
   assert.equal((await call('/deny',{redirect:'manual'})).result.status,302)
+  const manual=(await call('/manual',{cookies:'manual',headers:{Cookie:'x=demo'}})).result
+  assert.equal(manual.body,'x=demo')
+  assert.deepEqual(manual.setCookies,['a=1; Path=/','b=2; Expires=Wed, 21 Oct 2037 07:28:00 GMT'])
+  assert.equal(manual.headers['set-cookie'],undefined)
+  assert.equal((await call('/manual',{cookies:'manual'})).result.body,'')
+  await call('/',{cookies:'manual',session:'main'},422)
+  await call('/',{cookies:'session'},422)
+  await call('/',{cookies:'unknown'},422)
+  assert.equal((await call('/login',{cookies:'session',session:'main'})).result.body,'signed')
+  assert.equal((await call('/check',{session:'main'})).result.body,'guest')
+  assert.equal((await call('/check',{cookies:'session',session:'other'})).result.body,'guest')
+  await call('/',{clear:'main'})
+  assert.equal((await call('/check',{cookies:'session',session:'main'})).result.body,'guest')
   const access=await api('GET',path+'/permissions')
   const pending=call('/wait',{},409)
   await slow
@@ -751,6 +766,95 @@ test('授权联网经过 QuickJS，限制重定向和请求大小，重启恢复
   await api('DELETE',path)
   await install(pack(m,source))
   assert.deepEqual((await api('GET',path+'/network')).configured,[])
+})
+
+// Phase-one feasibility test only. Neither this mock client nor its network grant ships in campus.usst.
+test('上理教务 CAS 模拟 · 双源表单、独立会话、身份核对及中止条件',async t=>{
+  if(process.platform!=='win32') process.env.PC_VAULT_KEY=randomBytes(32).toString('base64')
+  const {api,install}=await setup(t)
+  const portal='https://portal.example.org',cas='https://login.example.org'
+  const m:Manifest={...original,id:'demo.cas',permissions:['network','secrets'],
+    network:{origins:[portal,cas],secrets:['username','password'].map(id=>({id,title:id,origin:cas}))},
+    contributes:{actions:[{...fetchCap,risk:'external'}]}}
+  await install(pack(m,`
+    export const actions={async sync(_,ctx){
+      const portal='https://portal.example.org',login='https://login.example.org/authserver/login'
+      const req=(url,options={})=>ctx.network.request({session:'school',redirect:'manual',url,...options})
+      await ctx.network.clearSession('school')
+      try {
+        const entry=await req(portal+'/sso')
+        if(entry.status!==302||entry.headers.location!==login) return {state:'unexpected'}
+        const page=await req(login)
+        if(!page.body.includes('<form action="/authserver/login">')) return {state:'interactive'}
+        const form={username:{secret:'username'},password:{secret:'password'},_eventId:'submit'}
+        for(const key of ['lt','execution']){
+          const match=page.body.match(new RegExp('name="'+key+'" value="([a-z0-9-]+)"'))
+          if(!match) return {state:'interactive'}
+          form[key]=match[1]
+        }
+        const response=await req(login,{method:'POST',form})
+        const target=response.headers.location
+        if(response.status!==302) return {state:'denied'}
+        if(!target?.startsWith(portal+'/callback?ticket=')) return {state:'unexpected'}
+        if((await req(target)).status!==200) return {state:'expired'}
+        if((await req(portal+'/profile')).body!=='fixture-owner') return {state:'identity'}
+        const schedule=await req(portal+'/schedule')
+        if(schedule.status!==200) return {state:'expired'}
+        return {state:'ok',count:JSON.parse(schedule.body).length}
+      }catch(e){return {state:e.code||'failed'}}
+    }}
+  `))
+  const path='/plugins/demo.cas'
+  const sync=async()=>(await api('POST',path+'/actions/sync',{},200,{'x-pc-confirm':'external'})).result
+  let mode='ok',queries=0
+  const server=createServer(async(req,res)=>{
+    const route=req.url
+    if(route==='/sso')return res.writeHead(302,{location:cas+'/authserver/login','set-cookie':'entry=portal-entry; Path=/'}).end()
+    if(route==='/authserver/login'){
+      if(req.method==='GET'){
+        assert.equal(req.headers.cookie,undefined)
+        res.setHeader('set-cookie','cas=auth-only; Path=/')
+        return res.end(mode==='interactive'?'<form>额外认证</form>':
+          '<form action="/authserver/login"><input name="lt" value="test-lt"><input name="execution" value="test-exec"></form>')
+      }
+      assert.equal(req.headers.cookie,'cas=auth-only')
+      let body=''
+      for await(const chunk of req)body+=chunk
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(body)),{
+        username:'fixture-user',password:'fixture-pass',lt:'test-lt',execution:'test-exec',_eventId:'submit'})
+      if(mode==='denied')return res.end('rejected')
+      if(mode==='echo')return res.end('fixture-user')
+      return res.writeHead(302,{location:(mode==='unexpected'?cas:portal)+'/callback?ticket=test'}).end()
+    }
+    if(route==='/callback?ticket=test'){
+      assert.equal(req.headers.cookie,'entry=portal-entry')
+      return res.writeHead(200,{'set-cookie':'edu=portal-only; Path=/'}).end()
+    }
+    assert.equal(req.headers.cookie,'entry=portal-entry; edu=portal-only')
+    if(route==='/profile')return res.end(mode==='identity'?'different':'fixture-owner')
+    assert.equal(route,'/schedule')
+    if(mode==='expired')return res.writeHead(302,{location:cas+'/authserver/login'}).end()
+    queries++
+    res.end('[{"title":"模拟课程"}]')
+  })
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const a=server.address()
+  assert.ok(a && typeof a==='object')
+  t.mock.method(https,'request',(url:URL,o:https.RequestOptions,cb:(res:IncomingMessage)=>void)=>{
+    assert.equal(url.origin,url.pathname==='/authserver/login'?cas:portal)
+    return httpRequest({hostname:'127.0.0.1',port:a.port,path:url.pathname+url.search,method:o.method,headers:o.headers},cb)
+  })
+  assert.equal((await sync()).state,'SECRET_MISSING')
+  for(const [key,value] of [['username','fixture-user'],['password','fixture-pass']]){
+    const {revision}=await api('GET',path+'/permissions')
+    await api('PUT',path+'/vault',{revision,key,value},200,{'x-pc-confirm':'vault'})
+  }
+  for(mode of ['interactive','denied','unexpected','identity','expired','echo'])
+    assert.equal((await sync()).state,mode==='echo'?'denied':mode)
+  mode='ok'
+  assert.deepEqual(await sync(),{state:'ok',count:1})
+  assert.equal(queries,1)
 })
 
 test('系统网络保留域名和 TLS 校验，原样交付服务回显，跨源跳转不转发凭据',async t=>{

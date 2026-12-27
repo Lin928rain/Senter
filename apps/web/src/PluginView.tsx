@@ -105,7 +105,9 @@ function Content({ plugin, definition, instance, refreshId, searchTarget,query }
 
   if (error) return <Problem message={error} retry={refresh}/>
   if (!view) return <Skeleton/>
-  const props:ViewProps={assetUrl:asset,files,searchTarget,settings,config,result:view.result,read,call,
+  const props:ViewProps={assetUrl:asset,files,
+    downloadResponse:token=>request<Blob>(path+'/network/download','POST',{token},{'x-pc-digest':digest}),
+    searchTarget,settings,config,result:view.result,read,call,
     instanceId:instance?.id,refresh,params,openPage,openSettings:()=>goto('settings/plugin/'+manifest.id)}
   if (isolated) return <React.Suspense fallback={<Skeleton/>}>
     <IsolatedView plugin={plugin} viewKey={definition.id} title={definition.title} props={props}/>

@@ -16,9 +16,10 @@ function rpc(method:string,...args:unknown[]):Promise<any> {
 const fail=()=>port1.postMessage({failed:true})
 const root=createRoot(document.getElementById('root')!,{onUncaughtError:fail})
 const assets=new Map<string,string>()
-const api:Pick<ViewProps,'read'|'call'|'refresh'|'openSettings'|'openPage'|'assetUrl'>={
+const api:Pick<ViewProps,'read'|'call'|'refresh'|'openSettings'|'openPage'|'assetUrl'|'downloadResponse'>={
   read:(key,input)=>rpc('read',key,input),
   call:(key,input)=>rpc('call',key,input),
+  downloadResponse:token=>rpc('downloadResponse',token),
   refresh:()=>void rpc('refresh').catch(fail),
   openSettings:()=>void rpc('settings').catch(fail),
   openPage:(id,params,replace)=>void rpc('page',id,params,replace).catch(fail),

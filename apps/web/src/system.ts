@@ -15,7 +15,9 @@ export async function request<T>(path: string, method = 'GET', data?: unknown, e
   if (data !== undefined) headers['content-type'] ??= data instanceof Blob ? 'application/zip' : 'application/json'
   const reply = await fetch(API + path, {
     method, headers, body: data instanceof Blob ? data : JSON.stringify(data),
-    signal: AbortSignal.any([AbortSignal.timeout(path.startsWith('/backup') ? 120_000 : 70_000),...(signal?[signal]:[])])
+    // A transferred download is governed by socket inactivity, not a total wall-clock timeout.
+    signal: path.endsWith('/network/download') ? signal :
+      AbortSignal.any([AbortSignal.timeout(path.startsWith('/backup') ? 120_000 : 70_000),...(signal?[signal]:[])])
   })
   if (reply.ok && /^application\/(zip|octet-stream)/.test(reply.headers.get('content-type') ?? '')) return await reply.blob() as T
   const result = await reply.json()

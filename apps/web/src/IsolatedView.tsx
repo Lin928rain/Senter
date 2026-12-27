@@ -21,6 +21,7 @@ async function dispatch(p:Props,method:string,args:unknown[]) {
   if (method==='page') return props.openPage(key,value as Record<string,string>,!!extra)
   if (method==='read' && m.contributes.resources?.some(r=>r.id===key)) return props.read(key,value as Data)
   if (method==='call') return props.call(key,value as Data)
+  if (method==='downloadResponse' && props.downloadResponse) return props.downloadResponse(key)
   if (props.files) {
     if (method==='download') return props.files.download(key)
     if (method==='remove') return props.files.remove(key)
@@ -79,6 +80,6 @@ export default function IsolatedView(input:Props) {
     }
   },[path,viewKey])
   if (error) throw new Error(error)
-  return <iframe title={title} ref={frame} sandbox="allow-scripts" referrerPolicy="no-referrer"
+  return <iframe title={title} ref={frame} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer"
     style={{border:0,display:'block',width:'100%',height:'100%',minHeight:0}}/>
 }

@@ -99,6 +99,7 @@ export class Registry {
   }
 
   private unschedule(plugin: Installed) {
+    plugin.network?.cancelDownloads()
     plugin.login?.cancel()
     this.cancelJobs(plugin)
     for (const job of plugin.jobs?.values() ?? []) clearTimeout(job.timer)
@@ -653,6 +654,7 @@ export class Registry {
         else state.secrets[key]=value
       }
       if('clearSessions' in body)resetSessions(state)
+      this.get(id,false).network?.cancelDownloads()
       this.get(id,false).login?.cancel()
       this.cancelJobs(this.get(id,false))
       this.store.saveVault(id,info.revision,state)
@@ -696,7 +698,7 @@ export class Registry {
       const access={revoked,agent,...(blockedOrigins?.length?{blockedOrigins}:{}),...(sandbox?{sandbox}:{}),...(links?.length?{links}:{})}
       const enabled=info.enabled && !missingAccess({...info,access})
       this.store.setAccess(id,access,enabled,revision)
-      if(changed){plugin.login?.cancel();this.cancelJobs(plugin)}
+      if(changed){plugin.network?.cancelDownloads();plugin.login?.cancel();this.cancelJobs(plugin)}
       if (!enabled) {
         this.unschedule(plugin)
         plugin.runtime?.stop()
@@ -996,6 +998,10 @@ export class Registry {
       }
       return output
     })
+  }
+
+  cancelDownloads() {
+    for(const plugin of this.installed.values())plugin.network?.cancelDownloads()
   }
 
   async close() {

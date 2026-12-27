@@ -16,14 +16,19 @@ export interface NetworkRequest {
   json?:Json
   form?:Record<string,string | Credential>
   session?:string
+  /** origin is the legacy per-origin jar. session follows HTTP cookie rules across origins.
+   * manual sends the plugin's Cookie header and returns the final Set-Cookie lines, without a jar. */
+  cookies?:'origin'|'session'|'manual'
   redirect?:'follow'|'manual'|'error'
   timeoutMs?:number
-  encoding?:'utf-8'|'gbk'|'gb18030'|'base64'
+  /** download returns a single-use token in body on success. Redeem with ViewProps.downloadResponse. */
+  encoding?:'utf-8'|'gbk'|'gb18030'|'base64'|'download'
 }
 // Responses may include credentials or session data echoed by the service.
 export interface NetworkResponse {
   status:number
   headers:Record<string,string>
+  setCookies?:string[]
   body:string
 }
 export interface TextChannel<T=string> {
@@ -32,7 +37,7 @@ export interface TextChannel<T=string> {
 }
 export type ServerEvent = {event:string; data:string; id:string}
 export type SocketOptions = Pick<NetworkRequest,'url'|'headers'|'query'|'timeoutMs'>
-export type StreamOptions = Omit<NetworkRequest,'session'|'encoding'|'redirect'>
+export type StreamOptions = Omit<NetworkRequest,'cookies'|'session'|'encoding'|'redirect'>
 export interface Network {
   stream(options:StreamOptions):Promise<TextChannel & {status:number}>
   events(options:StreamOptions):Promise<TextChannel<ServerEvent>>
@@ -76,6 +81,7 @@ export interface Backend {
 }
 
 export interface ViewProps {
+  downloadResponse?:(token:string)=>Promise<Blob>
   assetUrl:(path:string)=>string
   files?:{
     pickDirectory:(mode?:'read'|'readwrite')=>Promise<FileSystemDirectoryHandle>

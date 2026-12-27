@@ -33,6 +33,7 @@ export async function buildServer(options: ServerOptions) {
   app.addHook('onClose', () => registry.close())
   const streams=new Set<ServerResponse>()
   app.addHook('preClose',async ()=>{
+    registry.cancelDownloads()
     for (const response of streams) response.end()
   })
   const loadExample = exampleSource(options.exampleFile)
@@ -188,6 +189,17 @@ export async function buildServer(options: ServerOptions) {
     registry.files(req.params.id,fileAccess(req),'upload',req.query.path,req.body))
   app.delete<FileQuery>(privateFiles,async req=>registry.files(req.params.id,fileAccess(req,true),'remove',req.query.path))
   app.delete<Plugin>(privateFiles+'/cache',async req=>registry.files(req.params.id,fileAccess(req,true),'clear',''))
+  app.post<Request>(API+'/plugins/:id/network/download',async (req,reply)=>{
+    const {id}=req.params
+    if(agent(req))registry.requireAgent(id,'external')
+    const {network,info}=registry.get(id)
+    ensure(info.digest===req.headers['x-pc-digest'],'插件已改变，请刷新后重试',409,'CONFLICT')
+    ensure(network && typeof req.body?.token==='string','下载标识无效')
+    const response=network.takeDownload(req.body.token)
+    reply.raw.once('close',()=>response.destroy())
+    if(response.headers['content-length'])reply.header('Content-Length',response.headers['content-length'])
+    return reply.type('application/octet-stream').header('Content-Disposition','attachment').send(response)
+  })
   app.get<Plugin>(API+'/plugins/:id/network',async req=>{
     if (agent(req)) registry.requireAgent(req.params.id)
     return registry.networkStatus(req.params.id)

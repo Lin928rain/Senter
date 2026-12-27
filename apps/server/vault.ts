@@ -27,7 +27,7 @@ function windowsKey(input:Buffer, protect:boolean) {
   return Buffer.from(result.toString(),'base64')
 }
 
-// Cookie jars are keyed by session name and origin. A group can span several SSO origins.
+// Cookie jars are keyed by session name and origin, or * for a session-wide jar. A group can span several SSO origins.
 export function resetSessions(state:VaultState, sessions?:string[]) {
   if (!sessions) { state.jars={}; return }
   for (const key of Object.keys(state.jars)) if (sessions.includes(key.split(' ')[0])) delete state.jars[key]

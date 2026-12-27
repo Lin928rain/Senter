@@ -373,7 +373,7 @@ CLI 和 MCP 使用值为 1 的 X-PC-Agent 请求头。未配置时保留原有�
 
 | 接口 | 用途 |
 | --- | --- |
-| context.network.request(options) | 仅 external 操作和设置 network 为 true 的任务可用。请求和结果类型见 [SDK](../packages/plugin-sdk/index.ts) |
+| context.network.request(options) | 仅 external 操作和设置 network 为 true 的任务可用。普通 HTTP 请求可选 `cookies` 为 origin（默认分源）、session（同一会话按网站规则共享）或 manual（由插件处理 Cookie 和响应 setCookies），详见[联网说明](network.md)。请求和结果类型见 [SDK](../packages/plugin-sdk/index.ts) |
 | context.network.clearSession(name) | 清除本插件指定会话的所有本地 Cookie |
 | GET /plugins/:id/network | CLI `network 插件ID`。仅返回已设置凭据的 ID、会话数量和不含路径、参数及正文的近期访问记录。受 Agent read 限制 |
 | PUT /plugins/:id/vault | 仅本机管理，拒绝 Agent 渠道。需要 X-PC-Confirm 为 vault。[请求体](../packages/protocol/vault.schema.json)用 {revision,values} 一次保存 1–16 个普通凭据，values 按字段 ID 提供 1–4096 字符的非空字符串。全部成功才写入，未提交的字段保持原值。兼容 {revision,key,value}，单项 value 为 null 表示删除。{revision,clearSessions:true} 仅清会话。成功后返回工作台快照 |
@@ -461,6 +461,6 @@ const csv = await context.services?.readFile('csv',{offset:0,length:65536,encodi
 
 清单顶层 `"sandbox":true` 强制插件页面和磁贴使用独立 iframe。旧插件沿用同源模式，用户可在权限里单独开启隔离，提交策略时可选 sandbox。清单强制隔离时无法由本机开关降级。切换后刷新所有已打开的工作台标签页，已经在同源模式下执行的代码无法被撤回。
 
-- 宿主仅给框架 allow-scripts，使用独立 React、受限 CSP 和 MessageChannel。隔离视图通过 ViewProps 读写本插件、打开本插件页面或设置，危险操作仍由宿主确认。静态资源生成框架内部 Blob URL。文件支持上传、下载、列表和删除，不支持目录选择和传递中止信号。
+- 宿主给框架 allow-scripts 和 allow-downloads，支持将浏览器内生成的文件下载到本机，使用独立 React、受限 CSP 和 MessageChannel。同源和隔离视图均可用 `ViewProps.downloadResponse(token)` 获取本插件[网络下载](network.md)的 Blob。隔离视图通过 ViewProps 读写本插件、打开本插件页面或设置，危险操作仍由宿主确认。静态资源生成框架内部 Blob URL。文件支持上传、下载、列表和删除，不支持目录选择和传递中止信号。
 - 使用项目工具按 sandbox 清单重新打包，动态导入合并到单入口。原有依赖相对分包、同源 DOM、弹窗或浏览器存储的前端可能不兼容。隔离不提供进程级资源限制，不能保证阻止所有导航和信息外发。继续只安装可信包。
 - GET /plugins/:id/diagnostics 和 CLI `diagnostics 插件ID` 提供调用总数、失败数、平均耗时、最近 100 次记录以及依赖状态。Agent 需 read。仅在内存记录时间、类型、声明的 ID、耗时和结果码，不收集参数、正文、异常文本或调用栈。资源、动作、命令耗时包括排队，服务调用单独计数。重启或换包重置。可在插件权限及临时预览里展开「运行诊断」，筛选失败记录。

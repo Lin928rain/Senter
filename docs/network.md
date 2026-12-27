@@ -56,16 +56,24 @@ export const resources: Backend['resources'] = {
 ## 请求边界
 
 - 新插件可只声明 `"network":{"purpose":"访问用户指定的服务"}` 并申请 `network` 权限。用途为 1–200 字的非空说明。兼容旧包，提供预计访问的地址时可省略用途。`origins` 和 `localOrigins` 各最多列出 32 个规范 HTTP(S) 源，省略默认端口和末尾斜线。禁止通配符、路径和用户信息。普通请求通过 Node 使用系统解析，支持 TUN 的 Fake-IP，不按 IP 范围过滤。HTTPS 仍校验证书。
-- [SDK](../packages/plugin-sdk/index.ts) 支持 GET、HEAD、POST、PUT、PATCH、DELETE，query 为字符串映射。body、json、form 互斥。凭据引用仅用于 headers 和 form，使用 `{secret:'字段ID',prefix:'可选前缀'}`。不能自设 Cookie、Host、连接控制或 X-PC-* 等请求头。请求序列化后最多 1 MiB。
-- 返回 status、headers、body。HTTP 错误状态由插件判断。正文默认 UTF-8，可指定 gbk、gb18030 或 base64，原始响应最多 2 MiB，要求服务端提供未压缩响应。普通 HTTP 请求返回小写键名的业务响应头，包括分页、限流、追踪等自定义字段。宿主过滤 Set-Cookie、Set-Cookie2、代理认证和逐跳字段（含 Connection 指定的字段）。禁止向日志、通知、输出或 data 写入令牌、登录响应及其他敏感内容。
+- [SDK](../packages/plugin-sdk/index.ts) 支持 GET、HEAD、POST、PUT、PATCH、DELETE，query 为字符串映射。body、json、form 互斥。凭据引用仅用于 headers 和 form，使用 `{secret:'字段ID',prefix:'可选前缀'}`。普通 HTTP 请求可通过 `cookies:"manual"` 自设 Cookie。不能自设 Host、连接控制或 X-PC-* 等请求头。请求序列化后最多 1 MiB。
+- 返回 status、headers、body。HTTP 错误状态由插件判断。正文默认 UTF-8，可指定 gbk、gb18030 或 base64，响应不设固定字节上限，要求服务端提供未压缩响应。普通响应在内存中完整解码，仍受可用内存、执行时间和操作结果大小约束。普通 HTTP 请求返回小写键名的业务响应头，包括分页、限流、追踪等自定义字段。宿主过滤 Set-Cookie、Set-Cookie2、代理认证和逐跳字段（含 Connection 指定的字段）。禁止向日志、通知、输出或 data 写入令牌、登录响应及其他敏感内容。
+- 下载附件时传入 `encoding: 'download'`。宿主按原请求处理会话、地址与跳转，收到最终响应头就返回。2xx 响应的 `body` 是供当前插件使用的一次性标识，其他状态返回空字符串。插件操作返回标识与文件名，页面立即调用 `await props.downloadResponse(token)` 获取 Blob。宿主直接把文件流传给浏览器，文件不会经过 QuickJS、Base64 或插件存储。浏览器接收完整 Blob 后可另存，内存和磁盘空间仍需足够。
+- 下载标识应在 60 秒内使用，领取后不限制总传输时长，网络连续空闲 60 秒会断开。等待领取和传输中的下载计入并发。插件停用、更新或卸载、权限或凭据变更、客户端中断及服务关闭都会释放相应连接。调用结束后未领取的下载会等到标识过期。不要保存或记录下载标识。
 - redirect 默认 follow，最多跟随 5 次，每跳复核协议和禁用地址。跨源仅转到 HTTPS，清除自定义请求头且禁止转发请求体。manual 返回跳转响应，error 拒绝跳转。插件自行发起的新请求仍受相同授权限制。
-- 每个插件运行实例最多 4 个并发请求，每分钟 60 次，重定向计入次数。timeoutMs 默认 12000，允许 100–20000。外发操作和普通联网任务总限时 60 秒，其余普通调用 10 秒。超过总限时会停止对应 Worker。独立任务使用自己的执行时限。停用、撤销权限和调用结束会取消未完成的请求，已发生的外部副作用无法撤回。
-- 捕获请求异常时检查 code。NETWORK_DENIED 表示地址或权限不符，NETWORK_INPUT 表示请求不合法，NETWORK_TIMEOUT 表示超时，NETWORK_CANCELLED 表示取消，NETWORK_SIZE、NETWORK_LIMIT 表示过大或限流，NETWORK_REDIRECT 表示拒绝跳转，SECRET_MISSING 表示尚未配置，NETWORK_FAILED 表示其他失败。
+- 每个插件运行实例最多 4 个并发请求，每分钟 60 次，重定向计入次数。timeoutMs 默认 12000，允许 100–20000。外发操作和普通联网任务总限时 60 秒，其余普通调用 10 秒。超过总限时会停止对应 Worker。独立任务使用自己的执行时限。停用、撤销权限和调用结束会取消未完成的请求（已交给浏览器领取的下载除外），已发生的外部副作用无法撤回。
+- 捕获请求异常时检查 code。NETWORK_DENIED 表示地址或权限不符，NETWORK_INPUT 表示请求不合法，NETWORK_TIMEOUT 表示超时，NETWORK_CANCELLED 表示取消，NETWORK_LIMIT 表示请求并发或频率超限，NETWORK_REDIRECT 表示拒绝跳转，SECRET_MISSING 表示尚未配置，NETWORK_FAILED 表示其他失败。
 - 联网任务抛错后，按连续失败次数加倍延长间隔，初始基数至少 5 秒，退避最多 1 小时且不会短于原周期。成功恢复原间隔。外发操作不会自动重放。通知页和 `node apps/cli/main.ts jobs` 可查看状态。
 
 ## 会话与凭据
 
-请求设置 `session:'main'` 后启用 Cookie，名称限 1–48 个英文字母、数字、下划线或短横线。按插件、会话名和源分别保存，跨域登录需要各源独立建立会话。未设置时不保存或发送 Cookie。退出时调用 `await network.clearSession('main')` 清除本机对应会话。远端退出由插件按服务协议处理。
+请求设置 `session:'main'` 后启用 Cookie，名称限 1–48 个英文字母、数字、下划线或短横线。默认 `cookies:"origin"` 按插件、会话名和源分别保存，跨域登录需要各源独立建立会话。未设置时不保存或发送 Cookie。退出时调用 `await network.clearSession('main')` 清除本机对应会话。远端退出由插件按服务协议处理。
+
+普通 HTTP 请求还可以逐次选择 Cookie 管理方式。
+
+- `cookies:"session"` 需要 session。此模式按插件和会话名共用一份 Cookie 存储，按网站的 Domain、Path、Secure、到期时间等规则选择发送的 Cookie。仅限当前主机的 Cookie 不会共享给其他主机。这份存储与默认模式独立。清除同名会话时两种存储都会清除。
+- `cookies:"manual"` 不传 session。插件能在 headers.Cookie 传入自己的请求值，响应 setCookies 数组逐条返回最终响应的 Set-Cookie，不合并带逗号的 Expires。宿主不读取或保存会话。需要处理各跳时搭配 redirect:"manual"，自动跳转到其他源时清除自定义请求头。不要把凭证写入普通数据、备份、事件或日志。
+- 实时连接不接受 cookies 选项。未指定该选项的现有请求保持原行为。
 
 在「凭据与会话」一次填写多项并点击「保存凭证」。留空保留原值，删除需单独操作。任一项无效时整批不保存。凭据最多 16 项，每项绑定一个已声明的 HTTPS 源。宿主注入凭据，插件没有读取原值的接口。宿主不再比对响应和凭据或 Cookie 的内容。远端服务在正文、可见响应头或实时消息中回传的凭据及会话信息可被插件读取。请只向可信插件和站点提供凭据。命令 `node apps/cli/main.ts network 插件ID` 只列凭据 ID、会话数和最近访问记录。
 
